@@ -5,10 +5,6 @@ import { Badge, Button } from "@/shared/components";
 import { selectCatalogAccount } from "@/shared/utils/selectableModels";
 import { getModelsByProviderId, getModelKind } from "@/shared/constants/models";
 import { isAnthropicCompatibleProvider, isOpenAICompatibleProvider } from "@/shared/constants/providers";
-import AttachmentList from "./AttachmentList";
-import { fileAccept, planFiles, readAttachment, userContent } from "./attachments";
-import useSettingsStore from "@/store/settingsStore";
-import { useModelCaps } from "@/shared/hooks/useModelCaps";
 
 const STORAGE_KEYS = {
   sessions: "basic-chat.sessions",
@@ -27,14 +23,6 @@ function safeParse(value, fallback) {
     return JSON.parse(value);
   } catch {
     return fallback;
-  }
-}
-
-function storedText(key) {
-  try {
-    return globalThis.localStorage?.getItem(key) || "";
-  } catch {
-    return "";
   }
 }
 
@@ -78,6 +66,24 @@ function makeSessionTitle(text = "") {
   return normalized.length > 52 ? `${normalized.slice(0, 52).trimEnd()}…` : normalized;
 }
 
+function buildUserContent(message) {
+  const text = textValue(message.content).trim();
+  const attachments = Array.isArray(message.attachments) ? message.attachments : [];
+
+  if (attachments.length === 0) return text;
+
+  const content = [];
+  if (text) content.push({ type: "text", text });
+
+  for (const attachment of attachments) {
+    if (attachment?.dataUrl) {
+      content.push({ type: "image_url", image_url: { url: attachment.dataUrl } });
+    }
+  }
+
+  return content.length > 0 ? content : text;
+}
+
 function readAssistantText(chunk) {
   if (!chunk || typeof chunk !== "object") return "";
   const choice = chunk.choices?.[0];
@@ -86,6 +92,15 @@ function readAssistantText(chunk) {
     .map(textValue)
     .filter(Boolean);
   return pieces[0] || "";
+}
+
+async function fileToDataUrl(file) {
+  return await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(reader.error || new Error("Failed to read file"));
+    reader.readAsDataURL(file);
+  });
 }
 
 function cloneSession(session) {
@@ -171,20 +186,20 @@ export default function BasicChatPageClient() {
       })) : [];
     } catch { return []; }
   });
-  const [activeSessionId, setActiveSessionId] = useState(() => storedText(STORAGE_KEYS.activeSessionId));
-  const [activeProviderId, setActiveProviderId] = useState(() => storedText(STORAGE_KEYS.activeProviderId));
+  const [activeSessionId, setActiveSessionId] = useState(() => {
+    if (typeof window === "undefined") return "";
+    return globalThis.localStorage.getItem(STORAGE_KEYS.activeSessionId) || "";
+  });
+  const [activeProviderId, setActiveProviderId] = useState(() => {
+    if (typeof window === "undefined") return "";
+    return globalThis.localStorage.getItem(STORAGE_KEYS.activeProviderId) || "";
+  });
   const [activeModelId, setActiveModelId] = useState("");
-  const [draft, setDraft] = useState(() => storedText(STORAGE_KEYS.draft));
+  const [draft, setDraft] = useState(() => {
+    if (typeof window === "undefined") return "";
+    return globalThis.localStorage.getItem(STORAGE_KEYS.draft) || "";
+  });
   const [attachments, setAttachments] = useState([]);
-  const [fileErrors, setFileErrors] = useState([]);
-  const [reading, setReading] = useState(false);
-  const [dragging, setDragging] = useState(false);
-  const [storageFailed, setStorageFailed] = useState(false);
-  const [apiKey, setApiKey] = useState("");
-  const [needsKey, setNeedsKey] = useState(false);
-  const requiresKey = useSettingsStore(state => state.settings?.requireApiKey) || needsKey;
-  const { getCaps } = useModelCaps();
-  const readTask = useRef(null);
   const [isSending, setIsSending] = useState(false);
   const [streamingMessageId, setStreamingMessageId] = useState("");
   const [streamingText, setStreamingText] = useState("");
@@ -360,31 +375,17 @@ export default function BasicChatPageClient() {
   const currentSession = useMemo(() => sessions.find((session) => session.id === activeSessionId) || null, [sessions, activeSessionId]);
   const currentMessages = currentSession?.messages || [];
   const sessionItems = useMemo(() => [...sessions].sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()), [sessions]);
-  const canSend = !isSending && !reading && !!activeModel && (!requiresKey || !!apiKey.trim())
-    && (draft.trim().length > 0 || attachments.length > 0);
-
-  useEffect(() => {
-    useSettingsStore.getState().fetchSettings();
-  }, []);
-
-  useEffect(() => {
-    readTask.current = null;
-    setAttachments([]);
-    setReading(false);
-    setFileErrors([]);
-    setDragging(false);
-  }, [activeSessionId]);
+  const canSend = !isSending && !!activeModel && (draft.trim().length > 0 || attachments.length > 0);
 
   useEffect(() => {
     if (!isHydrated) return;
     try {
+      globalThis.localStorage.setItem(STORAGE_KEYS.sessions, JSON.stringify(sessions));
       globalThis.localStorage.setItem(STORAGE_KEYS.activeSessionId, activeSessionId);
       globalThis.localStorage.setItem(STORAGE_KEYS.activeProviderId, activeProviderId);
       globalThis.localStorage.setItem(STORAGE_KEYS.draft, draft);
-      globalThis.localStorage.setItem(STORAGE_KEYS.sessions, JSON.stringify(sessions));
-      setStorageFailed(false);
     } catch {
-      setStorageFailed(true);
+      // Ignore storage errors.
     }
   }, [isHydrated, sessions, activeSessionId, activeProviderId, draft]);
 
@@ -544,31 +545,26 @@ export default function BasicChatPageClient() {
     setModelMenuOpen(false);
   };
 
-  const addFiles = async (files) => {
-    if (!activeModel || loadingData || readTask.current || !files.length) return;
-    const task = {};
-    readTask.current = task;
-    setReading(true);
-    setFileErrors([]);
-    const { accepted, rejected } = planFiles(Array.from(files), attachments);
-    const results = await Promise.allSettled(accepted.map(file => readAttachment(file, createId())));
-    if (readTask.current !== task) return;
-    const ready = [];
-    results.forEach((result, index) => {
-      if (result.status === "fulfilled") ready.push(result.value);
-      else rejected.push({ name: accepted[index].name, error: "Could not read this file." });
-    });
-    setAttachments(prev => [...prev, ...ready]);
-    setFileErrors(rejected);
-    setReading(false);
-    readTask.current = null;
-  };
+  const handleAttachFiles = async (event) => {
+    const files = Array.from(event.target.files || []);
+    if (files.length === 0) return;
 
-  const handleDragOver = event => {
-    if (!event.dataTransfer.types.includes("Files")) return;
-    event.preventDefault();
-    event.dataTransfer.dropEffect = activeModel && !reading ? "copy" : "none";
-    setDragging(!!activeModel && !reading);
+    const images = files.filter((file) => file.type.startsWith("image/"));
+    if (images.length === 0) {
+      event.target.value = "";
+      return;
+    }
+
+    const converted = await Promise.all(images.map(async (file) => ({
+      id: createId(),
+      name: file.name,
+      type: file.type,
+      size: file.size,
+      dataUrl: await fileToDataUrl(file),
+    })));
+
+    setAttachments((prev) => [...prev, ...converted]);
+    event.target.value = "";
   };
 
   const removeAttachment = (attachmentId) => {
@@ -590,9 +586,7 @@ export default function BasicChatPageClient() {
 
   const sendMessage = async () => {
     const model = activeModel || activeProviderGroup?.models?.[0] || null;
-    if (!model || !canSend || readTask.current) return;
-    setLoadError("");
-    setFileErrors([]);
+    if (!model) return;
 
     const userText = draft.trim();
     if (!userText && attachments.length === 0) return;
@@ -611,7 +605,12 @@ export default function BasicChatPageClient() {
       id: createId(),
       role: "user",
       content: userText,
-      attachments,
+      attachments: attachments.map((attachment) => ({
+        id: attachment.id,
+        name: attachment.name,
+        type: attachment.type,
+        dataUrl: attachment.dataUrl,
+      })),
       createdAt: new Date().toISOString(),
     };
 
@@ -633,7 +632,7 @@ export default function BasicChatPageClient() {
       modelName: model.name,
       messages: nextMessages,
       updatedAt: new Date().toISOString(),
-      title: item.title === "New chat" ? makeSessionTitle(userText || attachments[0]?.name) : item.title,
+      title: item.title === "New chat" ? makeSessionTitle(userText) : item.title,
     } : item)));
     setDraft("");
     setAttachments([]);
@@ -647,16 +646,15 @@ export default function BasicChatPageClient() {
       .filter((message) => !(message.role === "assistant" && message.id === assistantMessageId))
       .map((message) => ({
         role: message.role,
-        content: message.role === "user" ? userContent(textValue(message.content).trim(), message.attachments) : message.content,
+        content: message.role === "user" ? buildUserContent(message) : message.content,
       }));
 
     try {
-      const response = await fetch("/api/v1/chat/completions", {
+      const response = await fetch("/api/dashboard/chat/completions", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           Accept: "text/event-stream",
-          ...(apiKey.trim() ? { Authorization: "Bearer " + apiKey.trim() } : {}),
         },
         body: JSON.stringify({
           model: model.requestModel || model.id,
@@ -666,10 +664,6 @@ export default function BasicChatPageClient() {
         signal: abortRef.current.signal,
       });
 
-      if (response.status === 401) {
-        setNeedsKey(true);
-        setApiKey("");
-      }
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
         throw new Error(textValue(errorData.error || errorData.message || `Request failed (${response.status})`));
@@ -749,7 +743,7 @@ export default function BasicChatPageClient() {
   };
 
   const handleKeyDown = (event) => {
-    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+    if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       if (canSend) sendMessage();
     }
@@ -759,36 +753,21 @@ export default function BasicChatPageClient() {
   const modelSubLabel = activeModel ? activeModel.requestModel : "Choose from connected providers";
 
   return (
-    <div
-      className="relative flex-1 flex flex-col h-full min-h-0 min-w-0 bg-bg text-text-main overflow-hidden"
-      onDragOver={handleDragOver}
-      onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget)) setDragging(false); }}
-      onDrop={event => {
-        if (!event.dataTransfer.types.includes("Files")) return;
-        event.preventDefault();
-        setDragging(false);
-        addFiles(event.dataTransfer.files);
-      }}
-    >
-      {dragging && (
-        <div className="pointer-events-none absolute inset-3 z-40 grid place-items-center rounded-3xl border-2 border-dashed border-primary bg-surface/95 text-lg font-medium text-text-main">
-          Drop files here
-        </div>
-      )}
+    <div className="relative flex-1 flex flex-col h-full min-h-0 min-w-0 bg-bg text-text-main overflow-hidden">
       <div className="relative mx-auto flex flex-1 h-full min-h-0 w-full max-w-4xl flex-col">
         <div className="flex shrink-0 items-center justify-between gap-3 px-4 py-3 lg:px-6">
-          <div ref={modelMenuRef} className="relative min-w-0">
+          <div ref={modelMenuRef} className="relative">
             <button
               type="button"
               aria-expanded={modelMenuOpen}
               aria-haspopup="menu"
               aria-controls="chat-model-menu"
               onClick={() => setModelMenuOpen((value) => !value)}
-              className="flex max-w-full items-center gap-3 rounded-2xl border border-border bg-surface-2 px-3 py-3 text-start transition hover:bg-surface-3"
+              className="flex items-center gap-3 rounded-2xl border border-border bg-surface-2 px-4 py-3 text-left transition hover:bg-surface-3"
             >
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
-                  <span className="truncate text-sm font-semibold text-text-main">{modelLabel}</span>
+                  <span className="text-sm font-semibold text-text-main">{modelLabel}</span>
                   <span className="material-symbols-outlined text-[18px] text-text-muted">expand_more</span>
                 </div>
                 <p className="truncate text-xs text-text-muted">{modelSubLabel}</p>
@@ -847,8 +826,8 @@ export default function BasicChatPageClient() {
             >
               History
             </button>
-            <Button variant="ghost" size="sm" icon="delete" aria-label="Clear" className="size-11 p-0 sm:w-auto sm:px-3" onClick={handleDeleteCurrentChat} disabled={!activeSessionId || sessions.length === 0}>
-              <span className="hidden sm:inline">Clear</span>
+            <Button variant="ghost" size="sm" icon="delete" onClick={handleDeleteCurrentChat} disabled={!activeSessionId || sessions.length === 0}>
+              Clear
             </Button>
           </div>
         </div>
@@ -888,7 +867,7 @@ export default function BasicChatPageClient() {
         ) : null}
 
         {loadError ? (
-          <div className="mt-4 rounded-[18px] border border-rose-500/20 bg-rose-500/10 px-4 py-3 text-danger">
+          <div className="mt-4 rounded-[18px] border border-rose-500/20 bg-rose-500/10 px-4 py-3 text-rose-100">
             <div className="flex items-start gap-3">
               <span className="material-symbols-outlined text-[20px]">error</span>
               <p className="text-sm leading-6">{loadError}</p>
@@ -899,16 +878,16 @@ export default function BasicChatPageClient() {
         <div className="flex flex-1 flex-col min-h-0">
           <div className="flex-1 overflow-y-auto py-4 custom-scrollbar">
             {currentMessages.length === 0 ? (
-              <div className="flex min-h-full items-center justify-center px-4 text-center">
+              <div className="flex min-h-[50vh] items-center justify-center px-4 text-center">
                 <div className="max-w-xl space-y-4">
-                  <div className="mx-auto hidden size-16 items-center justify-center rounded-[20px] border border-border bg-surface-2 text-text-main sm:flex">
+                  <div className="mx-auto flex size-16 items-center justify-center rounded-[20px] border border-border bg-surface-2 text-text-main">
                     <span className="material-symbols-outlined text-[30px]">chat</span>
                   </div>
                   <div className="space-y-2">
-                    <h2 className="text-xl font-semibold text-text-main sm:text-2xl">
-                      {attachments.length ? "What would you like to do with these files?" : "Start a conversation"}
-                    </h2>
-                    {!attachments.length && <p className="text-sm leading-6 text-text-muted">Use the + button, paste or drop files into the chat.</p>}
+                    <h2 className="text-2xl font-semibold text-text-main">Start a conversation</h2>
+                    <p className="text-sm leading-6 text-text-main/60">
+                      Simple chat interface to interact with any AI model from connected providers. Select a model and start chatting!
+                    </p>
                   </div>
                 </div>
               </div>
@@ -923,14 +902,22 @@ export default function BasicChatPageClient() {
 
                 return (
                   <div key={message.id} className={`flex w-full ${isUser ? "justify-end" : "justify-start"} mb-6`}>
-                    <div className={`min-w-0 max-w-[min(94%,42rem)] ${isUser ? "rounded-3xl bg-surface-2 px-5 py-3.5 text-text-main" : "text-text-main"}`}>
+                    <div className={`max-w-[min(88%,42rem)] ${isUser ? "rounded-3xl bg-surface-2 px-5 py-3.5 text-text-main" : "text-text-main"}`}>
                       <div className="mb-1 flex items-center justify-between gap-3">
                         <span className="text-xs font-semibold">{isUser ? "You" : activeModel?.name || "Assistant"}</span>
                       </div>
 
-                      <AttachmentList items={message.attachments} />
+                      {message.attachments?.length ? (
+                        <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-3 mt-2">
+                          {message.attachments.map((attachment) => (
+                            <a key={attachment.id} href={attachment.dataUrl} target="_blank" rel="noreferrer" className="overflow-hidden rounded-[18px] border border-border bg-surface-2">
+                              <img src={attachment.dataUrl} alt={attachment.name} className="h-28 w-full object-cover" loading="lazy" decoding="async" />
+                            </a>
+                          ))}
+                        </div>
+                      ) : null}
 
-                      <div dir="auto" data-i18n-skip="" className="whitespace-pre-wrap break-words text-[15px] leading-7">
+                      <div className="whitespace-pre-wrap break-words text-[15px] leading-7">
                         {content}
                         {isAssistant && isStreaming && !streamingText ? <span className="inline-block animate-pulse">▋</span> : null}
                       </div>
@@ -941,60 +928,37 @@ export default function BasicChatPageClient() {
             </div>
           </div>
 
-          <div className="max-h-[65dvh] shrink-0 overflow-y-auto pt-2">
-            <div className="mx-auto w-full max-w-3xl px-4 pb-2">
-              {requiresKey && (
-                <label className="mb-2 flex items-center gap-3 px-1 text-xs text-text-muted">
-                  <span>Xrouter API key</span>
-                  <input type="password" dir="ltr" autoComplete="off" value={apiKey} onChange={event => setApiKey(event.target.value)}
-                    className="min-w-0 flex-1 rounded-xl border border-border bg-surface px-3 py-2 text-base" />
-                </label>
-              )}
-              {storageFailed && <p role="alert" className="mb-2 text-sm text-danger">Browser storage is full or unavailable. New messages may be lost on reload.</p>}
-              <div className="rounded-[26px] bg-surface-2 px-3 pt-3 pb-2 shadow-[var(--lg-shadow)] ring-1 ring-border focus-within:ring-primary/50">
-                <AttachmentList items={attachments} onRemove={removeAttachment} />
-                {reading && <p role="status" className="mb-2 px-2 text-sm text-text-muted">Reading files…</p>}
-                {fileErrors.length > 0 && (
-                  <div role="alert" className="mb-2 flex items-start gap-2 rounded-xl bg-surface px-3 text-sm text-danger">
-                    <div className="max-h-24 min-w-0 flex-1 overflow-y-auto py-3">
-                      {fileErrors.map(({ name, error }, index) => (
-                        <p key={index}><bdi data-i18n-skip="" className="break-all">{name}</bdi> · <span>{error}</span></p>
-                      ))}
-                    </div>
-                    <button type="button" className="size-11 text-lg" aria-label="Close" onClick={() => setFileErrors([])}>×</button>
+          <div className="shrink-0 pt-2">
+            {attachments.length > 0 ? (
+              <div className="mx-auto mb-3 flex w-full max-w-3xl flex-wrap gap-2 px-4">
+                {attachments.map((attachment) => (
+                  <div key={attachment.id} className="flex items-center gap-2 rounded-full border border-border bg-surface-2 px-3 py-2">
+                    <span className="text-xs text-text-main max-w-[12rem] truncate">{attachment.name}</span>
+                    <button type="button" onClick={() => removeAttachment(attachment.id)} className="text-text-muted hover:text-text-main" aria-label="Remove attachment">
+                      <span className="material-symbols-outlined text-[18px]">close</span>
+                    </button>
                   </div>
-                )}
-                {attachments.some(item => item.kind === "image") && getCaps(activeModel?.requestModel)?.vision === false && (
-                  <p className="mb-2 px-2 text-xs text-text-muted">This model may not support images.</p>
-                )}
-                {attachments.some(item => item.kind === "pdf") && (
-                  <p className="mb-2 px-2 text-xs text-text-muted">PDF input depends on the selected model.</p>
-                )}
+                ))}
+              </div>
+            ) : null}
+
+            <div className="mx-auto w-full max-w-3xl px-4 pb-2">
+              <div className="rounded-[26px] bg-surface-2 px-3 pt-3 pb-2 shadow-[var(--lg-shadow)] ring-1 ring-border">
                 <textarea
                   value={draft}
-                  dir={draft ? "auto" : undefined}
-                  onPaste={event => {
-                    if (event.clipboardData.files.length) {
-                      event.preventDefault();
-                      addFiles(event.clipboardData.files);
-                    }
-                  }}
                   onChange={(event) => setDraft(event.target.value)}
                   onKeyDown={handleKeyDown}
                   placeholder="Message AI"
                   rows={1}
-                  className="w-full resize-none bg-transparent px-2 text-base leading-6 text-text-main outline-none placeholder:text-text-muted custom-scrollbar max-h-[25vh] overflow-y-auto"
+                  className="w-full resize-none bg-transparent px-2 text-[15px] leading-6 text-text-main outline-none placeholder:text-text-muted custom-scrollbar max-h-[25vh] overflow-y-auto"
                 />
 
                 <div className="mt-2 flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2">
-                    <button type="button" aria-label="Attach files" onClick={() => fileInputRef.current?.click()} title="Images, PDF, text and code" disabled={!activeModel || loadingData || reading} className="grid size-11 shrink-0 place-items-center rounded-full text-text-muted transition hover:bg-surface hover:text-text-main disabled:opacity-50">
-                      <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M12 5v14M5 12h14"/></svg>
+                    <button type="button" aria-label="Attach files" onClick={() => fileInputRef.current?.click()} disabled={!activeModel || loadingData} className="p-2 text-text-muted hover:text-text-main transition rounded-full hover:bg-surface-2">
+                      <span className="material-symbols-outlined text-[20px]">attach_file</span>
                     </button>
-                    <input ref={fileInputRef} type="file" accept={fileAccept} multiple className="hidden" onChange={event => {
-                      addFiles(event.target.files);
-                      event.target.value = "";
-                    }} />
+                    <input ref={fileInputRef} type="file" accept="image/*" multiple className="hidden" onChange={handleAttachFiles} />
                     <span className="text-xs font-medium text-text-muted truncate max-w-[120px]">{activeModel ? activeModel.name : "No model"}</span>
                   </div>
 
@@ -1004,7 +968,7 @@ export default function BasicChatPageClient() {
                         <span className="material-symbols-outlined text-[16px]">stop</span>
                       </button>
                     ) : null}
-                    <button type="button" aria-label="Send message" onClick={sendMessage} disabled={!canSend} className={`size-11 shrink-0 rounded-full flex items-center justify-center transition ${canSend ? 'bg-primary text-white hover:bg-primary/90' : 'bg-surface-2 text-text-muted cursor-not-allowed'}`}>
+                    <button type="button" aria-label="Send message" onClick={sendMessage} disabled={!canSend} className={`h-8 w-8 rounded-full flex items-center justify-center transition ${canSend ? 'bg-primary text-white hover:bg-primary/90' : 'bg-surface-2 text-text-muted cursor-not-allowed'}`}>
                       <span className="material-symbols-outlined text-[16px]">arrow_upward</span>
                     </button>
                   </div>
@@ -1014,7 +978,7 @@ export default function BasicChatPageClient() {
           </div>
 
           <p className="mx-auto mt-2 max-w-3xl px-4 pb-4 text-center text-[11px] text-text-muted">
-            Files in this chat are sent to the selected provider with each message.
+            Model list is filtered from connected providers.
           </p>
         </div>
       </div>
