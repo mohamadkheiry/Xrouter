@@ -4,7 +4,7 @@ import { createErrorResult } from "../../utils/error.js";
 import { proxyAwareFetch } from "../../utils/proxyFetch.js";
 import { parseModelVoice } from "./_base.js";
 
-const { baseUrl, defaultModel, defaultVoice } = PROVIDER_MEDIA.mistral.ttsConfig;
+const { baseUrl, models, defaultVoice } = PROVIDER_MEDIA.mistral.ttsConfig;
 const audioFormats = new Set(["mp3", "wav", "pcm", "flac", "opus"]);
 const nativeOptions = ["ref_audio", "phoneme_hints", "expressiveness", "conversation_history", "watermarking"];
 
@@ -14,9 +14,9 @@ export default {
       return createErrorResult(HTTP_STATUS.SERVICE_UNAVAILABLE, "Configure a Mistral API key in Xrouter");
     }
 
-    const { modelId, voiceId } = parseModelVoice(model, "", defaultVoice, [defaultModel]);
-    if (modelId !== defaultModel) {
-      return createErrorResult(HTTP_STATUS.BAD_REQUEST, "Select the Mistral Voxtral TTS 3 model");
+    const { modelId, voiceId } = parseModelVoice(model, "", defaultVoice, models);
+    if (!models.some(({ id }) => id === modelId)) {
+      return createErrorResult(HTTP_STATUS.BAD_REQUEST, "Select a supported Mistral speech model");
     }
 
     const format = responseFormat === "json" ? "mp3" : responseFormat;

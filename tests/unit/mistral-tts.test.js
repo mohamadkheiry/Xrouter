@@ -75,10 +75,15 @@ describe("Mistral at POST /v1/audio/speech", () => {
     expect(await response.text()).toBe("audio");
   });
 
-  it("supports the model/voice convention and the gateway's JSON audio format", async () => {
-    const response = await speak({ model: `${model}/saved_voice`, response_format: "json" });
+  it.each([
+    ["voxtral-mini-tts-3-0", "/saved_voice", "saved_voice"],
+    ["voxtral-mini-tts-3-1", "", "gb_jane_neutral"],
+    ["voxtral-mini-tts-3-1", "/saved_voice", "saved_voice"],
+  ])("forwards the selected model and voice for %s%s and returns JSON audio", async (id, suffix, voice) => {
+    const response = await speak({ model: `mistral/${id}${suffix}`, response_format: "json" });
+    expect(response.status).toBe(200);
     expect(JSON.parse(fixtures.proxyAwareFetch.mock.calls[0][1].body)).toEqual({
-      model: modelId, input: text, voice_id: "saved_voice", response_format: "mp3",
+      model: id, input: text, voice_id: voice, response_format: "mp3",
     });
     expect(await response.json()).toEqual({ audio, format: "mp3" });
   });
@@ -131,6 +136,7 @@ describe("Mistral at POST /v1/audio/speech", () => {
   it("rejects an unsupported audio format or model without contacting Mistral", async () => {
     expect((await speak({ response_format: "aac" })).status).toBe(400);
     expect((await speak({ model: "mistral/codestral-latest" })).status).toBe(400);
+    expect((await speak({ model: "mistral/voxtral-mini-tts-unknown" })).status).toBe(400);
     expect(fixtures.proxyAwareFetch).not.toHaveBeenCalled();
   });
 
