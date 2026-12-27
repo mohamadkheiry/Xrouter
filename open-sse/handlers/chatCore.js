@@ -5,7 +5,8 @@ import { applyThinking, extractThinking, stripThinkingSuffix } from "../translat
 import { FORMATS } from "../translator/formats.js";
 import { normalizeClaudePassthrough, anchorClaudeCache, addDefaultThinking } from "../translator/formats/claude.js";
 import { createStreamController } from "../utils/streamHandler.js";
-import { refreshWithRetry } from "../services/tokenRefresh.js";
+import { parseVertexSaJson, refreshWithRetry } from "../services/tokenRefresh.js";
+import { isLeaseConnection } from "../services/minimaxCodeLease.js";
 import { createRequestLogger } from "../utils/requestLogger.js";
 import { getModelTargetFormat, getModelSupportedFormats, getModelStrip, getModelUpstreamId, getModelType, PROVIDER_ID_TO_ALIAS } from "../config/providerModels.js";
 import { PROVIDERS } from "../config/providers.js";
@@ -45,6 +46,17 @@ import { captureClaudeThinking, prepareClaudeTurns } from "../services/claudeThi
 export function stripContinuityFields(body) {
   if (Array.isArray(body?.messages)) body.messages = body.messages.map(cleanChatMessage);
   return body;
+}
+
+// Copilot, desktop leases and Vertex service accounts can mint a token
+// without an OAuth refresh token. A static API key cannot.
+function canRefreshCredentials(provider, credentials) {
+  if (credentials?.refreshToken || isLeaseConnection(credentials)) return true;
+  if (provider === "github") return Boolean(credentials?.accessToken);
+  if (provider === "vertex" || provider === "vertex-partner") {
+    return Boolean(parseVertexSaJson(credentials?.apiKey));
+  }
+  return false;
 }
 
 /**
@@ -472,8 +484,8 @@ export async function handleChatCore({ body, modelInfo, credentials, accountChan
     return createErrorResult(HTTP_STATUS.BAD_GATEWAY, errMsg);
   }
 
-  // Handle 401/403 - try token refresh (skip for noAuth providers)
-  if (!executor.noAuth && (providerResponse.status === HTTP_STATUS.UNAUTHORIZED || providerResponse.status === HTTP_STATUS.FORBIDDEN)) {
+  const authRejected = providerResponse.status === HTTP_STATUS.UNAUTHORIZED || providerResponse.status === HTTP_STATUS.FORBIDDEN;
+  if (authRejected && !executor.noAuth && canRefreshCredentials(provider, credentials)) {
     try {
       // Mutate credentials after each successful refresh: rotating refresh_token
       // providers (xAI/grok-cli) issue a new RT on every refresh; without this,
