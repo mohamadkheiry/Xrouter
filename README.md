@@ -28,6 +28,8 @@ After the build, Windows users can run [Start-Xrouter.cmd](Start-Xrouter.cmd) in
 4. Set the base URL in your OpenAI-compatible client to `http://127.0.0.1:21128/v1` and enter the new API key. Available models depend on your providers and account permissions.
 5. Use the [API explorer](http://127.0.0.1:21128/dashboard/xrouter) to copy a sample request. Examples do not run automatically. Sending a request to a paid provider may incur charges.
 
+See the [live voice and direct API guide](docs/live-and-direct.md) for WebSocket sessions, speech, OCR and [usage by API key](docs/usage-by-key.md).
+
 ## Local settings
 
 By default, the server listens only on this computer. Use `XROUTER_PORT` to change the port and `XROUTER_DATA_DIR` to change the data directory. To supply your own initial password, set `XROUTER_INITIAL_PASSWORD` before starting the server.

@@ -1,10 +1,10 @@
 # Mistral file transcription
 
-Configure a Mistral API key in Providers, then upload an audio file to 9Router's existing `/v1/audio/transcriptions` endpoint. Use `mistral/voxtral-mini-transcribe-3-0` or `mistral/voxtral-small-transcribe-3-0`. For a restricted gateway key, add the selected model to the key's allow list.
+Configure a Mistral API key in Providers, then upload an audio file to Xrouter's existing `/v1/audio/transcriptions` endpoint. Use `mistral/voxtral-mini-transcribe-3-0` or `mistral/voxtral-small-transcribe-3-0`. For a restricted gateway key, add the selected model to the key's allow list.
 
 ```bash
-curl http://localhost:20128/v1/audio/transcriptions \
-  -H "Authorization: Bearer $NINEROUTER_API_KEY" \
+curl http://127.0.0.1:21128/v1/audio/transcriptions \
+  -H "Authorization: Bearer $XROUTER_API_KEY" \
   -F model=mistral/voxtral-mini-transcribe-3-0 \
   -F file=@meeting.wav \
   -F timestamp_granularities=segment \

@@ -5,7 +5,7 @@ Use the dashboard host and an authenticated dashboard cookie jar. A local CLI to
 ## List configured keys
 
 ```sh
-base=http://localhost:20128
+base=http://127.0.0.1:21128
 curl -b cookies.txt "$base/api/usage/keys?period=7d"
 ```
 
