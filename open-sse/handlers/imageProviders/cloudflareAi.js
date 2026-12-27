@@ -1,4 +1,5 @@
 import { nowSec, urlToBase64 } from "./_base.js";
+import { getModelMeta } from "../../config/providerModels.js";
 import { PROVIDER_MEDIA } from "../../providers/index.js";
 
 const BASE_URL = PROVIDER_MEDIA["cloudflare-ai"]?.imageConfig?.baseUrl;
@@ -67,8 +68,11 @@ function addOptionalFields(target, body, append) {
   }
 }
 
-async function buildJsonBody(body) {
-  const req = { prompt: body.prompt, ...getDimensions(body) };
+async function buildJsonBody(model, body) {
+  const req = { prompt: body.prompt };
+  // Only an explicit parameter list can rule out size for custom models.
+  const params = getModelMeta("cloudflare-ai", model)?.params;
+  if (!Array.isArray(params) || params.includes("size")) Object.assign(req, getDimensions(body));
 
   addOptionalFields(req, body, (target, key, value) => {
     target[key] = value;
@@ -158,7 +162,7 @@ export default {
   buildBody: async (model, body) => (
     MULTIPART_MODELS.has(model)
       ? buildMultipartBody(body)
-      : await buildJsonBody(body)
+      : await buildJsonBody(model, body)
   ),
 
   async parseResponse(response) {
