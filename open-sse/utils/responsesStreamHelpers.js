@@ -23,6 +23,12 @@ export function isOpenAIResponsesTerminalEvent(eventName, chunk) {
   return status === "completed" || status === "failed";
 }
 
+// Several providers signal an error inside a successful HTTP response.
+export function isStreamFailure(eventName, chunk) {
+  const type = getOpenAIResponsesEventName(eventName, chunk);
+  return type === "error" || type === "response.failed" || chunk?.response?.status === "failed" || !!chunk?.error;
+}
+
 const sharedEncoder = new TextEncoder();
 
 // Encoded response.failed + [DONE] payload for aborted/stalled Responses passthrough streams

@@ -4,6 +4,7 @@ import { errorResponse } from "open-sse/utils/error.js";
 import { proxyAwareFetch } from "open-sse/utils/proxyFetch.js";
 import { clearAccountError, getProviderCredentials, isValidApiKey, markAccountUnavailable } from "./auth.js";
 import { enforceKeyAccessResolved, extractClientApiKey, getKeyAccessContext } from "./keyAccess.js";
+import { startProviderAttempt } from "./providerAttempt.js";
 
 const headers = { "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" };
 export const nativeError = (status, message) => errorResponse(status, message, headers);
@@ -44,6 +45,9 @@ export async function nativeModelRequest(request, provider, prepare) {
     const route = account.providerSpecificData;
     const timeout = new AbortController();
     const timer = setTimeout(() => timeout.abort(), FETCH_CONNECT_TIMEOUT_MS);
+    const attempt = startProviderAttempt(provider, model, account.connectionId, request.signal);
+    let failed = true;
+    let streaming = false;
     try {
       const result = await proxyAwareFetch(url, {
         method: "POST", redirect: "error", cache: "no-store", body,
@@ -71,11 +75,18 @@ export async function nativeModelRequest(request, provider, prepare) {
         return nativeError(502, "Unexpected " + provider + " response");
       }
       await clearAccountError(account.connectionId, account, model);
+      if (response.body && response.body === result.body) {
+        const forwarded = attempt.stream(response);
+        streaming = true;
+        return forwarded;
+      }
+      failed = false;
       return response;
     } catch {
       return nativeError(request.signal.aborted ? 499 : timeout.signal.aborted ? 504 : 502, provider + " request interrupted");
     } finally {
       clearTimeout(timer);
+      if (!streaming) attempt.finish(failed);
     }
   }
   return nativeError(499, "Request cancelled");

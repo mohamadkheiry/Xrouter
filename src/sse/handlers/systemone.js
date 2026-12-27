@@ -1,3 +1,4 @@
+import { runProviderAttempt } from "../services/providerAttempt.js";
 import {
   getProviderCredentials,
   markAccountUnavailable,
@@ -132,7 +133,7 @@ export async function handleSystemone(request) {
 
     const refreshedCredentials = await checkAndRefreshToken(provider, credentials);
 
-    const result = await handleSystemoneCore({
+    const result = await runProviderAttempt(handleSystemoneCore, {
       body,
       modelInfo: { provider, model, ...(customUpstreamModelId ? { upstreamModelId: customUpstreamModelId } : {}) },
       credentials: refreshedCredentials,

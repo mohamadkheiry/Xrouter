@@ -1,3 +1,4 @@
+import { runProviderAttempt } from "../services/providerAttempt.js";
 import {
   getProviderCredentials,
   markAccountUnavailable,
@@ -143,7 +144,7 @@ async function handleSingleProviderFetch(body, providerInput, request, apiKey, s
   // No-auth fetch path (kept for parity though no current fetch provider sets noAuth)
   if (resolvedProvider.noAuth) {
     log.info("AUTH", `\x1b[32m${providerId} no-auth mode\x1b[0m`);
-    const result = await handleFetchCore({
+    const result = await runProviderAttempt(handleFetchCore, {
       url: targetUrl,
       format,
       maxCharacters,
@@ -151,7 +152,7 @@ async function handleSingleProviderFetch(body, providerInput, request, apiKey, s
       providerConfig,
       credentials: null,
       log
-    });
+    }, { provider: providerId, model: "webfetch" });
     if (result.success) {
       return new Response(JSON.stringify(result.data), {
         headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" }
@@ -192,7 +193,7 @@ async function handleSingleProviderFetch(body, providerInput, request, apiKey, s
 
     const refreshedCredentials = await checkAndRefreshToken(providerId, credentials);
 
-    const result = await handleFetchCore({
+    const result = await runProviderAttempt(handleFetchCore, {
       url: targetUrl,
       format,
       maxCharacters,
@@ -208,7 +209,7 @@ async function handleSingleProviderFetch(body, providerInput, request, apiKey, s
           testStatus: "active"
         });
       }
-    });
+    }, { provider: providerId, model: "webfetch" });
 
     if (result.success) {
       await clearAccountError(credentials.connectionId, credentials, fetchLockKey);

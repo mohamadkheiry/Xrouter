@@ -27,6 +27,7 @@ if (!global._statsEmitter) {
   global._statsEmitter.setMaxListeners(50);
 }
 if (!global._pendingGroups) global._pendingGroups = new Map();
+if (!global._providerErrors) global._providerErrors = new Map();
 if (!global._recentRing) global._recentRing = { items: [], initialized: false };
 if (!global._connectionMapCache) global._connectionMapCache = { map: {}, ts: 0 };
 if (!global._statsEmitTimers) global._statsEmitTimers = { pending: null, update: null };
@@ -34,6 +35,7 @@ if (!global._statsEmitTimers) global._statsEmitTimers = { pending: null, update:
 const pendingRequests = global._pendingRequests;
 const lastErrorProvider = global._lastErrorProvider;
 const pendingGroups = global._pendingGroups;
+const providerErrors = global._providerErrors;
 const recentRing = global._recentRing;
 const connCache = global._connectionMapCache;
 const statsEmitTimers = global._statsEmitTimers;
@@ -160,12 +162,36 @@ function adjustPending(counts, key, delta) {
   else delete counts[key];
 }
 
-export function getActiveProviders() {
-  const providers = new Set();
+// Keep live provider snapshots independent of account lookups and usage history.
+export function getProviderActivity() {
+  const counts = Object.create(null);
   for (const group of pendingGroups.values()) {
-    if (group.provider) providers.add(group.provider);
+    if (group.provider) counts[group.provider] = (counts[group.provider] || 0) + group.requests.size;
   }
-  return [...providers];
+  const now = Date.now();
+  const errors = [];
+  for (const [provider, error] of providerErrors) {
+    if (now - error.ts < ERROR_HIGHLIGHT_MS) errors.push(provider);
+  }
+  return { counts, errors };
+}
+
+export function getActiveProviders() {
+  return Object.keys(getProviderActivity().counts);
+}
+
+function highlightProviderError(provider) {
+  const ts = Date.now();
+  lastErrorProvider.provider = provider.toLowerCase();
+  lastErrorProvider.ts = ts;
+  clearTimeout(providerErrors.get(provider)?.timer);
+  const timer = setTimeout(() => {
+    providerErrors.delete(provider);
+    statsEmitter.emit("activity");
+    scheduleStatsEvent("pending");
+  }, ERROR_HIGHLIGHT_MS);
+  timer.unref?.();
+  providerErrors.set(provider, { ts, timer });
 }
 
 export function trackPendingRequest(model, provider, connectionId, started, error = false) {
@@ -196,24 +222,16 @@ export function trackPendingRequest(model, provider, connectionId, started, erro
   const finish = (failed = false) => {
     if (!group.requests.delete(finish)) return;
     clearTimeout(timer);
-    if (failed && provider) {
-      lastErrorProvider.provider = provider.toLowerCase();
-      lastErrorProvider.ts = Date.now();
-      clearTimeout(lastErrorProvider.timer);
-      lastErrorProvider.timer = setTimeout(() => scheduleStatsEvent("pending"), ERROR_HIGHLIGHT_MS);
-      lastErrorProvider.timer.unref?.();
-    }
+    if (failed && provider) highlightProviderError(provider);
     updateCounts(-1);
-    if (!group.requests.size) {
-      pendingGroups.delete(key);
-      statsEmitter.emit("activity");
-    }
+    if (!group.requests.size) pendingGroups.delete(key);
+    statsEmitter.emit("activity");
   };
   const timer = setTimeout(finish, PENDING_IDLE_TIMEOUT_MS);
   timer.unref?.();
   group.requests.add(finish);
   updateCounts(1);
-  if (group.requests.size === 1) statsEmitter.emit("activity");
+  statsEmitter.emit("activity");
   return {
     finish,
     touch() {
@@ -225,6 +243,7 @@ export function trackPendingRequest(model, provider, connectionId, started, erro
 export async function getActiveRequests() {
   const activeRequests = [];
   const connectionMap = await getConnectionMapCached();
+  await ensureRingInitialized();
 
   for (const [connectionId, models] of Object.entries(pendingRequests.byAccount)) {
     for (const [modelKey, count] of Object.entries(models)) {
@@ -240,7 +259,6 @@ export async function getActiveRequests() {
     }
   }
 
-  await ensureRingInitialized();
   const recentRequests = buildRecentRequests(
     [...recentRing.items].sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp))
   );

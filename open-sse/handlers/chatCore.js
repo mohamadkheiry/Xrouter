@@ -366,7 +366,7 @@ export async function handleChatCore({ body, modelInfo, credentials, accountChan
 
   const executor = getExecutor(provider);
   const pending = trackPendingRequest(model, provider, connectionId, true);
-  const trackDone = () => pending?.finish();
+  const trackDone = (failed = false) => pending?.finish(failed);
   appendRequestLog({ model, provider, connectionId, status: "PENDING" }).catch(() => { });
 
   const msgCount = translatedBody.messages?.length || translatedBody.input?.length || translatedBody.contents?.length || translatedBody.request?.contents?.length || 0;

@@ -15,6 +15,8 @@ import {
 import "@xyflow/react/dist/style.css";
 import { AI_PROVIDERS } from "@/shared/constants/providers";
 import { getProviderIconSrc, markProviderIconMissing } from "@/shared/utils/providerIcon";
+import { getTopologyLayout, PROVIDER_SIZE, ROUTER_SIZE } from "./providerTopologyLayout";
+import { topologyProviders } from "@/shared/utils/providerActivity";
 
 // Energy orbs + electric sparks along active edges
 const KAME_PARTICLE_COUNT = 3;
@@ -30,15 +32,18 @@ function getProviderImageUrl(providerId) {
 
 // Custom provider node - rectangle with image + name
 function ProviderNode({ data }) {
-  const { label, color, imageUrl, textIcon, active } = data;
+  const { label, color, imageUrl, textIcon, active, count, error } = data;
   const [imgError, setImgError] = useState(false);
   return (
     <div
-      className="flex items-center gap-2.5 px-4 py-2.5 rounded-[14px] border bg-surface transition-[border-color,box-shadow] duration-300"
+      data-state={active ? "active" : error ? "error" : "idle"}
+      data-count={count}
+      title={label}
+      className="flex items-center gap-2 px-3 rounded-[14px] border bg-surface transition-[border-color,box-shadow] duration-200"
       style={{
-        borderColor: active ? color : "var(--color-border)",
+        ...PROVIDER_SIZE,
+        borderColor: error ? "#ef4444" : active ? color : "var(--color-border)",
         boxShadow: active ? `0 0 0 3px ${color}18, 0 0 22px ${color}38` : "none",
-        minWidth: "150px",
       }}
     >
       <Handle type="target" position={Position.Top} id="top" className="!bg-transparent !border-0 !w-0 !h-0" />
@@ -56,7 +61,7 @@ function ProviderNode({ data }) {
             src={imageUrl}
             alt={label}
             className="w-6 h-6 rounded-sm object-contain"
-            loading="lazy"
+            loading="eager"
             decoding="async"
             onError={() => {
               const m = imageUrl?.match(/^\/providers\/([^/]+)\.png$/i);
@@ -70,16 +75,14 @@ function ProviderNode({ data }) {
       </div>
 
       {/* Provider name */}
-      <span className="text-sm font-medium truncate" style={{ color: active ? color : "var(--color-text-main)" }}>
+      <bdi data-i18n-skip="true" className="min-w-0 flex-1 truncate text-sm font-medium text-text-main">
         {label}
-      </span>
-      <span className="sr-only">{active ? "Active" : "Idle"}</span>
-
-      {/* Active indicator */}
+      </bdi>
+      <span className="sr-only">{active ? "Active" : error ? "Error" : "Idle"}</span>
+      {error && <span className="font-bold text-red-500" aria-hidden="true">!</span>}
       {active && (
-        <span className="relative flex h-2 w-2 shrink-0">
-          <span className="animate-ping absolute inline-flex h-full w-full rounded-full opacity-60" style={{ backgroundColor: color }} />
-          <span className="relative inline-flex h-2 w-2 rounded-full" style={{ backgroundColor: color }} />
+        <span className="min-w-5 rounded-full bg-primary px-1 text-center text-xs font-bold leading-5 text-white tabular-nums">
+          {count}
         </span>
       )}
     </div>
@@ -109,7 +112,8 @@ function RouterNode({ data }) {
   const powering = (data.activeCount || 0) > 0;
   return (
     <div
-      className={`relative z-[1] flex items-center justify-center px-5 py-3 rounded-[16px] border min-w-[130px] ${
+      style={ROUTER_SIZE}
+      className={`relative z-[1] flex items-center justify-center gap-2 rounded-[16px] border ${
         powering
           ? "topology-router-core border-primary bg-gradient-to-br from-primary/25 via-amber-400/20 to-cyan-400/25"
           : "border-border bg-surface"
@@ -124,15 +128,15 @@ function RouterNode({ data }) {
       <img
         src="/favicon.svg"
         alt="Xrouter"
-        className={`w-6 h-6 mr-2 ${powering ? "topology-router-icon" : ""}`}
-        loading="lazy"
+        className={`w-6 h-6 ${powering ? "topology-router-icon" : ""}`}
+        loading="eager"
         decoding="async"
       />
       <span className={`text-sm font-bold ${powering ? "topology-router-label text-primary" : "text-text-main"}`}>
         Xrouter
       </span>
       {data.activeCount > 0 && (
-        <span className="topology-router-badge ml-2 px-1.5 py-0.5 rounded-full bg-brand-600 text-white text-xs font-bold tabular-nums">
+        <span className="topology-router-badge px-1.5 py-0.5 rounded-full bg-brand-600 text-white text-xs font-bold tabular-nums">
           {data.activeCount}
         </span>
       )}
@@ -265,6 +269,8 @@ const edgeTypes = { topology: TopologyEdge };
 
 // Grace period before forcing a DOM re-measure of nodes xyflow lost track of.
 const REMEASURE_DELAY_MS = 250;
+// Reserve a strip for the horizontal zoom controls even on a narrow phone.
+const fitOpts = { padding: { top: "16px", bottom: "58px", left: "16px", right: "16px" }, duration: 0 };
 
 // Ids of rendered nodes that xyflow has no handle bounds for (= not measured).
 const unmeasuredNodeIds = (s) => {
@@ -295,78 +301,48 @@ function MeasurementGuard() {
   return null;
 }
 
-// Place N nodes evenly along an ellipse around the router center.
-function buildLayout(providers, activeSet, errorSet, reduceMotion = false) {
-  const nodeW = 180;
-  const nodeH = 30;
-  const routerW = 120;
-  const routerH = 44;
-  const nodeGap = 24;
-
-  const count = providers.length;
-
-  // Compute rx so arc spacing between nodes >= nodeW + nodeGap
-  const minRx = ((nodeW + nodeGap) * count) / (2 * Math.PI);
-  const rx = Math.max(320, minRx);
-  const ry = Math.max(200, rx * 0.55); // ellipse ratio ~0.55
-  if (count === 0) {
-    return {
-      nodes: [{ id: "router", type: "router", position: { x: 0, y: 0 }, data: { activeCount: 0 }, draggable: false }],
-      edges: [],
-    };
-  }
-
+function buildLayout(providers, activity, reduceMotion = false) {
+  const layout = getTopologyLayout(providers.length);
   const nodes = [];
   const edges = [];
 
   nodes.push({
     id: "router",
     type: "router",
-    position: { x: -routerW / 2, y: -routerH / 2 },
-    data: { activeCount: activeSet.size },
+    position: layout.router,
+    data: { activeCount: activity?.counts.size || 0 },
     draggable: false,
   });
 
   const edgeStyle = (active, error) => {
     if (error) return { stroke: "#ef4444", strokeWidth: 2.5, opacity: 0.9 };
     if (active) return { stroke: "#22d3ee", strokeWidth: 3.5, opacity: 1 };
-    return { stroke: "var(--color-border)", strokeWidth: 1, opacity: 0.6 };
+    return { stroke: "var(--color-text-muted)", strokeWidth: 1.5, opacity: 0.3 };
   };
 
   providers.forEach((p, i) => {
     const config = getProviderConfig(p.provider);
-    const active = activeSet.has(p.provider?.toLowerCase());
-    const error = !active && errorSet.has(p.provider?.toLowerCase());
-    const nodeId = `provider-${p.provider}`;
+    const count = activity?.counts.get(p.provider) || 0;
+    const active = count > 0;
+    const error = !!activity?.errors.has(p.provider);
+    const pulse = !!activity?.pulse.has(p.provider);
+    const nodeId = `provider-${encodeURIComponent(p.provider)}`;
     const data = {
       label: (config.name !== p.provider ? config.name : null) || p.nodeName || p.name || p.provider,
       color: config.color || "#6b7280",
-      imageUrl: getProviderImageUrl(p.provider),
-      textIcon: config.textIcon || (p.provider || "?").slice(0, 2).toUpperCase(),
+      imageUrl: AI_PROVIDERS[p.provider] ? getProviderImageUrl(p.provider) : null,
+      textIcon: config.textIcon || (p.nodeName || p.provider || "?").slice(0, 2).toUpperCase(),
       active,
+      count,
+      error,
     };
 
-    // Distribute evenly starting from top (−π/2), clockwise
-    const angle = -Math.PI / 2 + (2 * Math.PI * i) / count;
-    const cx = rx * Math.cos(angle);
-    const cy = ry * Math.sin(angle);
-
-    // Pick router handle closest to the node direction
-    let sourceHandle, targetHandle;
-    if (Math.abs(angle + Math.PI / 2) < Math.PI / 4 || Math.abs(angle - 3 * Math.PI / 2) < Math.PI / 4) {
-      sourceHandle = "top"; targetHandle = "bottom";
-    } else if (Math.abs(angle - Math.PI / 2) < Math.PI / 4) {
-      sourceHandle = "bottom"; targetHandle = "top";
-    } else if (cx > 0) {
-      sourceHandle = "right"; targetHandle = "left";
-    } else {
-      sourceHandle = "left"; targetHandle = "right";
-    }
+    const { position, sourceHandle, targetHandle } = layout.providers[i];
 
     nodes.push({
       id: nodeId,
       type: "provider",
-      position: { x: cx - nodeW / 2, y: cy - nodeH / 2 },
+      position,
       data,
       draggable: false,
     });
@@ -380,20 +356,19 @@ function buildLayout(providers, activeSet, errorSet, reduceMotion = false) {
       targetHandle,
       animated: false,
       data: { active, reduceMotion },
-      style: edgeStyle(active, error),
+      style: edgeStyle(active || pulse, error),
     });
   });
 
   return { nodes, edges };
 }
 
-export default function ProviderTopology({ providers = [], activeProviders = [], errorProvider = "" }) {
+export default function ProviderTopology({ providers = [], activity }) {
   const reduceMotion = usePrefersReducedMotion();
+  const displayed = useMemo(() => topologyProviders(providers, activity), [providers, activity]);
   const { nodes: layoutNodes, edges } = useMemo(() => {
-    const activeSet = new Set(activeProviders.map((id) => id.toLowerCase()));
-    const errorSet = new Set(errorProvider ? [errorProvider.toLowerCase()] : []);
-    return buildLayout(providers, activeSet, errorSet, reduceMotion);
-  }, [providers, activeProviders, errorProvider, reduceMotion]);
+    return buildLayout(displayed, activity, reduceMotion);
+  }, [displayed, activity, reduceMotion]);
 
   // Carry xyflow's own measurements across layout rebuilds. buildLayout returns
   // fresh node objects on every activity change; without `measured` on them,
@@ -422,18 +397,10 @@ export default function ProviderTopology({ providers = [], activeProviders = [],
     [layoutNodes, measuredById]
   );
 
-  // Stable key — only remount when provider list changes
-  const providersKey = useMemo(
-    () => providers.map((p) => p.provider).sort().join(","),
-    [providers]
-  );
-
   const rfInstance = useRef(null);
   const containerRef = useRef(null);
-  const fitOpts = { padding: 0.2, duration: 200 };
   const onInit = useCallback((instance) => {
     rfInstance.current = instance;
-    setTimeout(() => instance.fitView(fitOpts), 50);
   }, []);
 
   // Re-fit on container resize
@@ -444,7 +411,7 @@ export default function ProviderTopology({ providers = [], activeProviders = [],
     const ro = new ResizeObserver(() => {
       clearTimeout(timer);
       timer = setTimeout(() => {
-        if (rfInstance.current) rfInstance.current.fitView(fitOpts);
+        if (el.clientWidth && el.clientHeight) rfInstance.current?.fitView(fitOpts);
       }, 120);
     });
     ro.observe(el);
@@ -456,21 +423,42 @@ export default function ProviderTopology({ providers = [], activeProviders = [],
 
   // Re-fit when node count/layout changes
   useEffect(() => {
-    if (rfInstance.current) {
-      const id = setTimeout(() => rfInstance.current.fitView(fitOpts), 50);
+    if (nodes.length <= 1) rfInstance.current = null;
+    else {
+      const id = setTimeout(() => rfInstance.current?.fitView(fitOpts), 50);
       return () => clearTimeout(id);
     }
   }, [nodes.length]);
 
+  const total = activity ? [...activity.counts.values()].reduce((sum, n) => sum + n, 0) : 0;
   return (
-    <div ref={containerRef} className="h-[320px] w-full min-w-0 rounded-[14px] lg-surface lg-pane-flow sm:h-[480px]">
-      {providers.length === 0 ? (
+    <div className="flex h-[400px] w-full min-w-0 flex-col overflow-hidden rounded-[14px] lg-surface lg-pane-flow sm:h-[480px]">
+      <div role="status" className="flex min-h-11 max-h-28 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 overflow-y-auto border-b border-border px-3 py-2 text-xs text-text-muted">
+        {!activity ? (
+          <span>{activity === null ? "Disconnected" : "Connecting..."}</span>
+        ) : (
+          <>
+            <span className="inline-flex items-center gap-1"><span>Providers</span><strong className="text-text-main tabular-nums">{activity.counts.size}</strong></span>
+            <span className="inline-flex items-center gap-1"><span>Requests</span><strong className="text-text-main tabular-nums">{total}</strong></span>
+            <span className="w-full sm:hidden" aria-hidden="true" />
+            {layoutNodes.slice(1).filter(node => node.data.active || node.data.error).map(({ id, data }) => (
+              <span key={id} className="inline-flex max-w-full items-center gap-1.5 rounded-lg bg-surface px-2 py-1 text-text-main">
+                {data.error && <span className="text-red-500" aria-label="Error">!</span>}
+                <bdi data-i18n-skip="true" className="truncate">{data.label}</bdi>
+                {data.active && <strong className="text-primary tabular-nums">{data.count}</strong>}
+              </span>
+            ))}
+          </>
+        )}
+      </div>
+      <div ref={containerRef} className="min-h-0 flex-1">
+      {displayed.length === 0 ? (
         <div className="h-full flex items-center justify-center text-text-muted text-sm">
           No providers connected
         </div>
       ) : (
         <ReactFlow
-          key={providersKey}
+          dir="ltr"
           nodes={nodes}
           edges={edges}
           onNodesChange={onNodesChange}
@@ -491,11 +479,12 @@ export default function ProviderTopology({ providers = [], activeProviders = [],
           nodesConnectable={false}
           elementsSelectable={false}
         >
-          <Controls showInteractive={false} className="react-flow-controls-custom" />
+          <Controls showInteractive={false} orientation="horizontal" position="bottom-center" className="react-flow-controls-custom" />
           <MeasurementGuard />
         </ReactFlow>
       )}
-      <div className="mt-2 flex flex-wrap items-center gap-3 px-1 text-[11px] text-text-muted">
+      </div>
+      <div className="flex shrink-0 flex-wrap items-center gap-3 border-t border-border px-3 py-2 text-[11px] text-text-muted">
         <span className="inline-flex items-center gap-1.5"><span className="h-1.5 w-4 rounded-full bg-gradient-to-r from-primary to-cyan-400" />Active</span>
         <span className="inline-flex items-center gap-1.5"><span className="h-1.5 w-4 rounded-full bg-red-500" />Error</span>
         <span className="inline-flex items-center gap-1.5"><span className="h-1.5 w-4 rounded-full bg-border" />Idle</span>
@@ -510,6 +499,9 @@ ProviderTopology.propTypes = {
     provider: PropTypes.string,
     name: PropTypes.string,
   })),
-  activeProviders: PropTypes.arrayOf(PropTypes.string),
-  errorProvider: PropTypes.string,
+  activity: PropTypes.shape({
+    counts: PropTypes.instanceOf(Map).isRequired,
+    errors: PropTypes.instanceOf(Set).isRequired,
+    pulse: PropTypes.instanceOf(Set).isRequired,
+  }),
 };

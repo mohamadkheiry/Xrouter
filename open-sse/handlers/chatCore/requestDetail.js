@@ -13,6 +13,17 @@ const OPTIONAL_PARAMS = [
   "user", "parallel_tool_calls"
 ];
 
+// Buffered responses can carry an upstream error even when the HTTP status was 200.
+export async function trackBufferedResponse(readResponse, options) {
+  let result;
+  try {
+    result = await readResponse(options);
+    return result;
+  } finally {
+    options.trackDone?.(!result?.success);
+  }
+}
+
 export function extractRequestConfig(body, stream) {
   const config = { messages: body.messages || [], model: body.model, stream };
   for (const param of OPTIONAL_PARAMS) {

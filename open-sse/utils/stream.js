@@ -6,7 +6,7 @@ import { appendRequestLog } from "@/lib/usageDb.js";
 import { extractUsage, mergeUsage, hasValidUsage, estimateUsage, logUsage, addBufferToUsage, filterUsageForFormat, COLORS } from "./usageTracking.js";
 import { parseSSELine, hasValuableContent, fixInvalidId, formatSSE, ensureStreamToolCallIds } from "./streamHelpers.js";
 import { restoreToolNames } from "./opencodeFingerprint.js";
-import { getOpenAIResponsesEventName, isOpenAIResponsesTerminalEvent, formatIncompleteOpenAIResponsesStreamFailure } from "./responsesStreamHelpers.js";
+import { getOpenAIResponsesEventName, isOpenAIResponsesTerminalEvent, isStreamFailure, formatIncompleteOpenAIResponsesStreamFailure } from "./responsesStreamHelpers.js";
 import { dbg, isDebugEnabled } from "./debugLog.js";
 
 import { SSE_DONE, SSE_HEADERS, SSE_HEADERS_NO_BUFFER } from "./sseConstants.js";
@@ -100,6 +100,14 @@ export function createSSEStream(options = {}) {
   let streamDoneSent = false;  // track duplicate [DONE] across transform + flush
   let finalized = false;
   let completionFlushTimer = null;
+  // The protocol terminal, [DONE], and EOF may all arrive for one request.
+  // Report the first outcome without closing the stream or losing usage trailers.
+  let terminalReported = false;
+  const reportTerminal = (failed = false) => {
+    if (terminalReported) return;
+    terminalReported = true;
+    onTerminal?.(failed);
+  };
 
   // Lane quirk: upstream streams thinking under the OpenRouter aliases
   // (`reasoning` / `reasoning_details[]`) instead of reasoning_content — OpenCode
@@ -113,7 +121,7 @@ export function createSSEStream(options = {}) {
     if (completionFlushTimer) { clearTimeout(completionFlushTimer); completionFlushTimer = null; }
     if (finalized) return;
     finalized = true;
-    onTerminal?.();
+    reportTerminal();
 
     const isPassthrough = mode === STREAM_MODE.PASSTHROUGH;
     let finalUsage = isPassthrough ? usage : state?.usage;
@@ -185,12 +193,13 @@ export function createSSEStream(options = {}) {
           // Upstream already sent the sentinel; flush() must not append a second one.
           if (trimmed.startsWith("data:") && trimmed.slice(5).trim() === "[DONE]") {
             streamDoneSent = true;
-            onTerminal?.();
+            reportTerminal();
           }
 
           if (trimmed.startsWith("data:") && trimmed.slice(5).trim() !== "[DONE]") {
             try {
               let parsed = JSON.parse(trimmed.slice(5).trim());
+              if (isStreamFailure(null, parsed)) reportTerminal(true);
 
               const idFixed = fixInvalidId(parsed);
 
@@ -282,7 +291,7 @@ export function createSSEStream(options = {}) {
                 usage = mergeUsage(usage, extracted);
               }
 
-              if (parsed?.type === CLAUDE_MESSAGE_STOP) onTerminal?.();
+              if (parsed?.type === CLAUDE_MESSAGE_STOP) reportTerminal();
               responsesTerminal = isOpenAIResponsesTerminalEvent(currentOpenAIResponsesEvent, parsed);
 
               const isFinishChunk = parsed.choices?.[0]?.finish_reason;
@@ -342,7 +351,10 @@ export function createSSEStream(options = {}) {
         }
 
         // Stop the activity indicator without closing the transport or finalizing usage early.
-        if (parsed.done || parsed.type === CLAUDE_MESSAGE_STOP || openAIResponsesTerminalSeen) onTerminal?.();
+        if (isStreamFailure(openAIResponsesEventName, parsed)) reportTerminal(true);
+        else if (parsed.done || parsed.type === CLAUDE_MESSAGE_STOP || openAIResponsesTerminalSeen) {
+          reportTerminal(keepsOpenAIResponsesFormat && !openAIResponsesTerminalSeen);
+        }
 
         // For Ollama: done=true is the final chunk with finish_reason/usage, must translate
         // For other formats: done=true is the [DONE] sentinel, skip
@@ -465,7 +477,7 @@ export function createSSEStream(options = {}) {
             controller.enqueue(sharedEncoder.encode(output));
             if (item.type === CLAUDE_MESSAGE_STOP ||
                 (sourceFormat === FORMATS.OPENAI_RESPONSES && isOpenAIResponsesTerminalEvent(item.event, item.data ?? item))) {
-              onTerminal?.();
+              reportTerminal(isStreamFailure(item.event, item.data ?? item));
             }
             sseEmittedCount++;
           }
@@ -580,6 +592,7 @@ export function createSSEStream(options = {}) {
         // Synthesize response.failed if a Responses passthrough stream never reached a terminal event
         const keepsOpenAIResponsesFormat = targetFormat === FORMATS.OPENAI_RESPONSES && sourceFormat === FORMATS.OPENAI_RESPONSES;
         if (keepsOpenAIResponsesFormat && !openAIResponsesTerminalSeen) {
+          reportTerminal(true);
           const failedOutput = formatIncompleteOpenAIResponsesStreamFailure();
           reqLogger?.appendConvertedChunk?.(failedOutput);
           controller.enqueue(sharedEncoder.encode(failedOutput));
@@ -597,6 +610,7 @@ export function createSSEStream(options = {}) {
         finalizeStream();
       } catch (error) {
         console.log("Error in flush:", error);
+        reportTerminal(true);
         finalizeStream();
       }
     }

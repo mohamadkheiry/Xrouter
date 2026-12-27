@@ -1,3 +1,4 @@
+import { runProviderAttempt } from "../services/providerAttempt.js";
 import {
   getProviderCredentials,
   markAccountUnavailable,
@@ -120,7 +121,7 @@ async function generateImage(body, modelInfo, { wantsStream, binaryOutput, prefe
 
   // noAuth providers — no credential needed
   if (NO_AUTH_PROVIDERS.has(provider)) {
-    const result = await handleImageGenerationCore({
+    const result = await runProviderAttempt(handleImageGenerationCore, {
       body,
       modelInfo: { provider, model },
       credentials: null,
@@ -167,7 +168,7 @@ async function generateImage(body, modelInfo, { wantsStream, binaryOutput, prefe
       continue;
     }
 
-    const result = await handleImageGenerationCore({
+    const result = await runProviderAttempt(handleImageGenerationCore, {
       body,
       modelInfo: { provider, model },
       credentials: refreshedCredentials,
