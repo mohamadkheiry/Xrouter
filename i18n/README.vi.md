@@ -1,3 +1,5 @@
+> [**Hướng dẫn Xrouter bằng tiếng Việt**](../docs/readme/vi.md) · Dưới đây là tài liệu gốc của 9Router.
+
 <div align="center">
   <img src="../images/9router.png?1" alt="Bảng điều khiển 9Router" width="800"/>
   

@@ -1,3 +1,5 @@
+> [**查看 Xrouter 中文指南**](docs/readme/zh-CN.md) · 下方是 9Router 的原始文档。
+
 
 <div align="center">
   <img src="./images/9router.png?1" alt="9Router Dashboard" width="800"/>
