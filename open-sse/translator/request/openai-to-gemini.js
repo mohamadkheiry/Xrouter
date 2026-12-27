@@ -1,3 +1,4 @@
+import { GEMINI_FUNCTION_NAME_MAX_LENGTH } from "../../config/appConstants.js";
 import { register } from "../index.js";
 import { FORMATS } from "../formats.js";
 import { openaiToClaudeRequestForAntigravity } from "./openai-to-claude.js";
@@ -32,7 +33,7 @@ function sanitizeGeminiFunctionName(name) {
     sanitized = "_" + sanitized;
   }
   // Truncate to 64 chars
-  return sanitized.substring(0, 64);
+  return sanitized.substring(0, GEMINI_FUNCTION_NAME_MAX_LENGTH);
 }
 
 /**
@@ -72,7 +73,40 @@ function createToolCallIdUniquifier() {
 }
 
 // Core: Convert OpenAI request to Gemini format (base for all variants)
+// Allocate names once per request. Reserve unchanged declarations first so a
+// truncated name can never take the name of an existing, valid function.
+function geminiFunctionNames(tools) {
+  const names = new Map();
+  const originalNames = new Map();
+  const used = new Set();
+
+  function resolve(name) {
+    if (names.has(name)) return names.get(name);
+    const base = sanitizeGeminiFunctionName(name);
+    let id = base;
+    for (let i = 2; used.has(id); i++) {
+      const suffix = `_${i}`;
+      id = base.slice(0, GEMINI_FUNCTION_NAME_MAX_LENGTH - suffix.length) + suffix;
+    }
+    names.set(name, id);
+    used.add(id);
+    if (name && id !== name) originalNames.set(id, name);
+    return id;
+  }
+
+  if (Array.isArray(tools)) {
+    const declared = tools.map(tool => tool?.function?.name ?? tool?.name)
+      .filter(name => typeof name === "string" && name.length);
+    for (const name of declared) {
+      if (sanitizeGeminiFunctionName(name) === name) resolve(name);
+    }
+    declared.forEach(resolve);
+  }
+  return { resolve, originalNames };
+}
+
 function openaiToGeminiBase(model, body, stream) {
+  const functionNames = geminiFunctionNames(body.tools);
   const result = {
     model: model,
     contents: [],
@@ -175,7 +209,7 @@ function openaiToGeminiBase(model, body, stream) {
             const part = {
               functionCall: {
                 id: emitId,
-                name: sanitizeGeminiFunctionName(tc.function.name),
+                name: functionNames.resolve(tc.function.name),
                 args: args
               }
             };
@@ -236,7 +270,7 @@ function openaiToGeminiBase(model, body, stream) {
                   // Matches the functionCall id emitted above, so a response
                   // never points at an id the call does not carry. #4532
                   id: emitId,
-                  name: sanitizeGeminiFunctionName(name),
+                  name: functionNames.resolve(name),
                   response: { result: parsedResp }
                 }
               });
@@ -260,7 +294,7 @@ function openaiToGeminiBase(model, body, stream) {
       if (t.name && t.input_schema) {
         const cleanedSchema = cleanJSONSchemaForAntigravity(structuredClone(t.input_schema || { type: "object", properties: {} }));
         functionDeclarations.push({
-          name: sanitizeGeminiFunctionName(t.name),
+          name: functionNames.resolve(t.name),
           description: t.description || "",
           parameters: cleanedSchema
         });
@@ -270,7 +304,7 @@ function openaiToGeminiBase(model, body, stream) {
         const fn = t.function;
         const cleanedSchema = cleanJSONSchemaForAntigravity(structuredClone(fn.parameters || { type: "object", properties: {} }));
         functionDeclarations.push({
-          name: sanitizeGeminiFunctionName(fn.name),
+          name: functionNames.resolve(fn.name),
           description: fn.description || "",
           parameters: cleanedSchema
         });
@@ -283,6 +317,7 @@ function openaiToGeminiBase(model, body, stream) {
   }
 
   result.contents = normalizeGeminiContents(result.contents, model);
+  if (functionNames.originalNames.size) result._toolNameMap = functionNames.originalNames;
   return result;
 }
 
@@ -350,6 +385,7 @@ function wrapInCloudCodeEnvelope(model, geminiCLI, credentials = null, isAntigra
     };
   }
 
+  if (geminiCLI._toolNameMap) envelope._toolNameMap = geminiCLI._toolNameMap;
   return envelope;
 }
 
@@ -376,6 +412,7 @@ function wrapInCloudCodeEnvelopeForClaude(model, claudeRequest, credentials = nu
   };
 
   // Build tool_use id -> name map so functionResponse can use the correct name
+  const functionNames = geminiFunctionNames(claudeRequest.tools);
   const toolUseIdToName = {};
   if (claudeRequest.messages && Array.isArray(claudeRequest.messages)) {
     for (const msg of claudeRequest.messages) {
@@ -402,7 +439,7 @@ function wrapInCloudCodeEnvelopeForClaude(model, claudeRequest, credentials = nu
             const part = {
               functionCall: {
                 id: block.id,
-                name: sanitizeGeminiFunctionName(block.name),
+                name: functionNames.resolve(block.name),
                 args: block.input || {}
               }
             };
@@ -414,7 +451,7 @@ function wrapInCloudCodeEnvelopeForClaude(model, claudeRequest, credentials = nu
             }
             // Resolve the original tool name from the id — Gemini requires it to match the functionCall name
             const resolvedName = toolUseIdToName[block.tool_use_id]
-              ? sanitizeGeminiFunctionName(toolUseIdToName[block.tool_use_id])
+              ? functionNames.resolve(toolUseIdToName[block.tool_use_id])
               : "tool";
             parts.push({
               functionResponse: {
@@ -445,7 +482,7 @@ function wrapInCloudCodeEnvelopeForClaude(model, claudeRequest, credentials = nu
       if (tool.name && tool.input_schema) {
         const cleanedSchema = cleanJSONSchemaForAntigravity(tool.input_schema);
         functionDeclarations.push({
-          name: sanitizeGeminiFunctionName(tool.name),
+          name: functionNames.resolve(tool.name),
           description: tool.description || "",
           parameters: cleanedSchema
         });
@@ -476,6 +513,7 @@ function wrapInCloudCodeEnvelopeForClaude(model, claudeRequest, credentials = nu
   }
 
   envelope.request.contents = normalizeGeminiContents(envelope.request.contents, model);
+  if (functionNames.originalNames.size) envelope._toolNameMap = functionNames.originalNames;
   return envelope;
 }
 

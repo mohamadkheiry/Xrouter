@@ -12,6 +12,7 @@ export const NOUS_ATTRIBUTION = {
 };
 
 // === Gemini CLI === derived from registry gemini-cli.transport
+export const GEMINI_FUNCTION_NAME_MAX_LENGTH = 64;
 export const GEMINI_CLI_VERSION = PROVIDERS["gemini-cli"]?.cliVersion;
 export const GEMINI_CLI_API_CLIENT = PROVIDERS["gemini-cli"]?.apiClient;
 
