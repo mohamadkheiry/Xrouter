@@ -146,10 +146,16 @@ Respond ONLY with the JSON object, no other text.`);
     result.system = [claudeCodePrompt];
   }
 
+  // Claude has no allowed_tools selector. Narrow the declarations before
+  // building the name map and cache boundary, keeping optional calls optional.
+  const choice = body.tool_choice;
+  const policy = choice?.type === "allowed_tools" ? (choice.allowed_tools ?? choice) : null;
+  const tools = policy ? selectAllowedFunctions(body.tools, policy) : body.tools;
+
   // Tools - convert from OpenAI format to Claude format with prefix for OAuth
-  if (body.tools && Array.isArray(body.tools)) {
+  if (Array.isArray(tools)) {
     result.tools = [];
-    for (const tool of body.tools) {
+    for (const tool of tools) {
       // Pass-through built-in tools (e.g. web_search_20250305) without prefix or conversion
       const toolType = tool.type;
       if (toolType && toolType !== OPENAI_BLOCK.FUNCTION) {
@@ -187,8 +193,15 @@ Respond ONLY with the JSON object, no other text.`);
   }
 
   // Tool choice
-  if (body.tool_choice) {
-    result.tool_choice = convertOpenAIToolChoice(body.tool_choice);
+  if (policy?.mode === "required" && result.tools.length === 1) {
+    result.tool_choice = { type: "tool", name: result.tools[0].name };
+  } else if (policy) {
+    result.tool_choice = convertOpenAIToolChoice(result.tools.length ? policy.mode : "none");
+  } else if (choice) {
+    result.tool_choice = convertOpenAIToolChoice(choice);
+  }
+  if (body.parallel_tool_calls === false && result.tools?.length && result.tool_choice?.type !== "none") {
+    result.tool_choice = { type: "auto", ...result.tool_choice, disable_parallel_tool_use: true };
   }
 
   // Thinking is normalized centrally by applyThinking (thinkingUnified.js) after translation.
@@ -336,6 +349,20 @@ function getContentBlocksFromMessage(msg, toolNameMap = new Map()) {
   return blocks;
 }
 
+// Invalid or unmatched lists must never re-enable the full tool set.
+function selectAllowedFunctions(tools, policy) {
+  if (!Array.isArray(tools) || !Array.isArray(policy.tools) || !["auto", "required"].includes(policy.mode)) {
+    return [];
+  }
+  const names = new Set(policy.tools
+    .filter(tool => tool?.type === OPENAI_BLOCK.FUNCTION)
+    .map(tool => tool.function?.name ?? tool.name)
+    .filter(name => typeof name === "string" && name.trim()));
+  return tools.filter(tool =>
+    (!tool?.type || tool.type === OPENAI_BLOCK.FUNCTION) && names.has((tool?.function ?? tool)?.name)
+  );
+}
+
 // Convert OpenAI tool choice to Claude format.
 // Claude only accepts tool_choice.type of "auto" | "any" | "tool" | "none";
 // anything else (e.g. OpenAI's "function") triggers a 400, so we never pass an
@@ -348,7 +375,8 @@ function convertOpenAIToolChoice(choice) {
   // OpenAI string forms: "auto" | "none" | "required"
   if (typeof choice === "string") {
     if (choice === "required") return { type: "any" };
-    return { type: "auto" }; // "auto", "none", or anything unexpected
+    if (choice === "none") return { type: "none" };
+    return { type: "auto" };
   }
 
   if (typeof choice === "object") {
