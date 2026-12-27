@@ -56,6 +56,26 @@ const STRATEGY_OPTIONS = [
   { value: "fusion", label: "Fusion — panel + judge" },
 ];
 
+function strategyOptions(globalStrategy) {
+  const active = STRATEGY_OPTIONS.find((option) => option.value === globalStrategy) || STRATEGY_OPTIONS[0];
+  return [
+    { value: "inherit", label: `${translate("Inherit global")} — ${active.label}` },
+    ...STRATEGY_OPTIONS,
+  ];
+}
+
+function patchComboStrategies(strategies, names, patch) {
+  const updated = { ...strategies };
+  for (const name of names) {
+    if (patch.fallbackStrategy === "inherit") {
+      delete updated[name];
+    } else {
+      updated[name] = { ...updated[name], ...patch };
+    }
+  }
+  return updated;
+}
+
 function getPolicyBadgeLabel(strategy = {}) {
   const policy = strategy.smartPolicy || (strategy.sessionSticky === false ? "per-turn" : "smart");
   if (policy === "strict") return "Strict Lock";
@@ -74,6 +94,7 @@ export default function CombosPage() {
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [editingCombo, setEditingCombo] = useState(null);
   const [activeProviders, setActiveProviders] = useState([]);
+  const [globalStrategy, setGlobalStrategy] = useState("fallback");
   const [comboStrategies, setComboStrategies] = useState({});
   const [capacityAdapter, setCapacityAdapter] = useState(EMPTY_CAPACITY_ADAPTER);
   const { getCaps } = useModelCaps();
@@ -199,6 +220,7 @@ export default function CombosPage() {
       if (providersRes.ok) {
         setActiveProviders((providersData.connections || []).filter((c) => c.isActive !== false));
       }
+      setGlobalStrategy(settingsData.comboStrategy || "fallback");
       setComboStrategies(settingsData.comboStrategies || {});
       const rawAdapter = settingsData.capacityAdapter || {};
       const normalized = {};
@@ -338,20 +360,9 @@ export default function CombosPage() {
     });
   };
 
-  // Merge a per-combo strategy patch into settings.comboStrategies. Passing an empty
-  // patch (strategy back to default "fallback") drops the entry entirely.
   const handleSetComboStrategy = async (comboName, patch) => {
     try {
-      const updated = { ...comboStrategies };
-      const next = { ...(updated[comboName] || {}), ...patch };
-      // Prune to keep settings clean: default fallback with no extras = no entry.
-      if (!next.fallbackStrategy || next.fallbackStrategy === "fallback") {
-        delete updated[comboName];
-      } else {
-        updated[comboName] = next;
-      }
-
-      await persistComboStrategies(updated);
+      await persistComboStrategies(patchComboStrategies(comboStrategies, [comboName], patch));
     } catch (error) {
       console.log("Error updating combo strategy:", error);
     }
@@ -361,18 +372,8 @@ export default function CombosPage() {
     if (selectedCombos.length === 0 || !strategy) return;
     setBulkBusy(true);
     try {
-      const updated = { ...comboStrategies };
-      for (const combo of selectedCombos) {
-        if (!strategy || strategy === "fallback") {
-          delete updated[combo.name];
-        } else {
-          updated[combo.name] = {
-            ...(updated[combo.name] || {}),
-            fallbackStrategy: strategy,
-          };
-        }
-      }
-      await persistComboStrategies(updated);
+      const names = selectedCombos.map((combo) => combo.name);
+      await persistComboStrategies(patchComboStrategies(comboStrategies, names, { fallbackStrategy: strategy }));
     } catch (error) {
       console.log("Error bulk updating combo strategy:", error);
       alert(translate("Failed to update strategy for selected combos"));
@@ -518,7 +519,7 @@ export default function CombosPage() {
                 <>
                   <div className="w-full min-w-[160px] sm:w-[200px]">
                     <Select
-                      options={STRATEGY_OPTIONS}
+                      options={strategyOptions(globalStrategy)}
                       value=""
                       placeholder="Set strategy…"
                       disabled={bulkBusy}
@@ -580,6 +581,7 @@ export default function CombosPage() {
                   onCopy={copy}
                   onEdit={() => setEditingCombo(combo)}
                   onDelete={() => handleDelete(combo.id)}
+                  globalStrategy={globalStrategy}
                   strategy={comboStrategies[combo.name] || {}}
                   onSetStrategy={(patch) => handleSetComboStrategy(combo.name, patch)}
                   selected={selectedIds.includes(combo.id)}
@@ -667,15 +669,16 @@ function getRouterModelStatus(routerModel, activeProviders) {
   return { ready: false, label: "Not configured", providerId };
 }
 
-function ComboCard({ combo, getCaps, comboByName = {}, activeProviders = [], copied, onCopy, onEdit, onDelete, strategy = {}, onSetStrategy, selected = false, onToggleSelect }) {
+function ComboCard({ combo, getCaps, comboByName = {}, activeProviders = [], copied, onCopy, onEdit, onDelete, globalStrategy = "fallback", strategy = {}, onSetStrategy, selected = false, onToggleSelect }) {
   const [showJudgeSelect, setShowJudgeSelect] = useState(false);
   const [showRouterSelect, setShowRouterSelect] = useState(false);
   const [showPolicyModal, setShowPolicyModal] = useState(false);
-  const current = strategy.fallbackStrategy || "fallback";
+  const current = strategy.fallbackStrategy || "inherit";
+  const effective = strategy.fallbackStrategy || globalStrategy;
   const judge = strategy.judgeModel || "";
   const routerModel = strategy.routerModel || "";
-  const isFusion = current === "fusion";
-  const isSmart = current === "smart";
+  const isFusion = effective === "fusion";
+  const isSmart = effective === "smart";
   // The synced catalog is server-only, so resolving here would fall back to the
   // generic patterns and under-report the limits. getCaps carries the server's
   // answer for /api/models.
@@ -806,7 +809,7 @@ function ComboCard({ combo, getCaps, comboByName = {}, activeProviders = [], cop
           {/* Strategy selector — always visible */}
           <div className="w-full sm:w-[200px]">
             <Select
-              options={STRATEGY_OPTIONS}
+              options={strategyOptions(globalStrategy)}
               value={current}
               onChange={(e) => onSetStrategy({ fallbackStrategy: e.target.value })}
               selectClassName="py-1.5 text-xs"
