@@ -39,6 +39,7 @@
 // 2.0+, Grok, Perplexity). Verify with: curl -s https://models.dev/api.json
 
 import { AG_HELIUM_MODELS } from "../config/models.js";
+import { resolveNimModelId } from "../config/nvidiaModelId.js";
 import { matchPattern } from "./pricing.js";
 import { looksLikeVisionModel } from "./visionPatterns.js";
 import {
@@ -1071,6 +1072,8 @@ function declaredCapsFor(provider, catalogProvider, model) {
   if (!source) return null;
   const direct = source.getDeclaredCaps(provider, model);
   if (direct) return direct;
+  const upstreamId = resolveNimModelId(provider, model);
+  if (upstreamId !== model) return source.getDeclaredCaps(provider, upstreamId);
   // Only CodeBuddy aliases (cbcn/cbai) resolve to a canonical provider id.
   if (normalizeCodeBuddyProvider(provider) && catalogProvider && catalogProvider !== provider) {
     return source.getDeclaredCaps(catalogProvider, model);
@@ -1236,7 +1239,7 @@ export function getCapabilitiesForModel(provider, model, catalogProvider = provi
   // 1. Provider-specific override
   if (provider) {
     const providerCaps = PROVIDER_CAPABILITIES[provider];
-    const providerEntry = providerCaps?.[model] || providerCaps?.[baseModel];
+    const providerEntry = providerCaps?.[resolveNimModelId(provider, model)] || providerCaps?.[baseModel];
     if (providerEntry) {
       return applyDeclaredCaps(
         { ...DEFAULT_CAPABILITIES, ...providerEntry },

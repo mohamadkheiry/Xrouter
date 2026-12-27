@@ -1,4 +1,5 @@
 import REGISTRY from "../providers/registry/index.js";
+import { resolveNimModelId } from "./nvidiaModelId.js";
 // PROVIDER_MODELS now built from providers/registry (transport + models co-located)
 import { PROVIDER_MODELS } from "../providers/index.js";
 import { modelQuotaFamily, modelStrip, modelTargetFormat, modelSupportedFormats, modelParams, normalizeModelId } from "../providers/models/schema.js";
@@ -32,7 +33,8 @@ function findModel(models, modelId, aliasOrId) {
   const baseModelId = typeof modelId === "string"
     ? modelId.replace(/\([^()]+\)\s*$/, "").trim()
     : modelId;
-  const found = models.find(m => m.id === modelId || m.id === baseModelId);
+  const registryId = resolveNimModelId(aliasOrId, baseModelId);
+  const found = models.find(m => m.id === modelId || m.id === registryId);
   if (found) return found;
   if (!DOT_VERSION_PROVIDERS.has(aliasOrId)) return undefined;
   const normalized = normalizeModelId(baseModelId);
@@ -155,7 +157,7 @@ export function getModelUpstreamId(aliasOrId, modelId, clientBody = null) {
   if (aliasOrId === "cx" && typeof baseId === "string" && baseId.endsWith(CODEX_REVIEW_SUFFIX)) {
     return baseId.slice(0, -CODEX_REVIEW_SUFFIX.length) + suffix;
   }
-  return baseId + suffix;
+  return resolveNimModelId(aliasOrId, baseId) + suffix;
 }
 
 export function getModelQuotaFamily(aliasOrId, modelId) {

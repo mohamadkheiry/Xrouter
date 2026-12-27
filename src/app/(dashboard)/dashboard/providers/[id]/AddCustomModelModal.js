@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import PropTypes from "prop-types";
+import { customModelUpstreamId } from "@/shared/utils/providerCustomModels";
 import { Button, Modal, Select, Toggle } from "@/shared/components";
 import { CAPACITY_META, STT_TRANSPORT_META, STT_TRANSPORTS } from "@/shared/constants/models";
 
@@ -22,14 +23,9 @@ export default function AddCustomModelModal({ isOpen, providerAlias, providerDis
     if (isOpen) { setModelId(""); setCaps(defaultCaps()); setModelType("llm"); setTransport(""); setTestStatus(null); setTestError(""); }
   }, [isOpen]);
 
-  // Strip provider's own alias prefix (e.g. "cc/model" -> "model" for cc provider)
-  const stripAlias = (id) => {
-    const prefix = `${providerAlias}/`;
-    return id.startsWith(prefix) ? id.slice(prefix.length) : id;
-  };
+  const cleanId = customModelUpstreamId(providerAlias, modelId);
 
   const handleTest = async () => {
-    const cleanId = stripAlias(modelId.trim());
     if (!cleanId) return;
     setTestStatus("testing");
     setTestError("");
@@ -49,7 +45,6 @@ export default function AddCustomModelModal({ isOpen, providerAlias, providerDis
   };
 
   const handleSave = async () => {
-    const cleanId = stripAlias(modelId.trim());
     if (!cleanId || saving) return;
     setSaving(true);
     try {
@@ -108,7 +103,7 @@ export default function AddCustomModelModal({ isOpen, providerAlias, providerDis
             </Button>
           </div>
           <p className="text-xs text-text-muted mt-1">
-            Sent to provider as: <code className="font-mono bg-sidebar px-1 rounded">{stripAlias(modelId.trim()) || "model-id"}</code>
+            Sent to provider as: <code className="font-mono bg-sidebar px-1 rounded">{cleanId || "model-id"}</code>
           </p>
         </div>
 

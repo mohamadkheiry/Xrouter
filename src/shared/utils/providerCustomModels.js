@@ -1,3 +1,11 @@
+import { resolveNimModelId } from "open-sse/config/nvidiaModelId.js";
+
+export function customModelUpstreamId(providerAlias, value) {
+  const id = value.trim();
+  const prefix = `${providerAlias}/`;
+  return resolveNimModelId(providerAlias, id.startsWith(prefix) ? id.slice(prefix.length) : id);
+}
+
 function modelType(model) {
   return model?.kind || model?.type || "llm";
 }
