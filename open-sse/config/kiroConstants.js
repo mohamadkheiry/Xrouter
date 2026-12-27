@@ -292,6 +292,14 @@ export function buildKiroAdditionalModelRequestFields(body, effortPath = "output
   const effort = effortPath === "reasoning"
     ? extractKiroGptEffortLevel(body)
     : extractKiroEffortLevel(body, model);
+  // Sonnet 5.5 rejects enabled/budget_tokens in additionalModelRequestFields.
+  if (effortPath === "output_config" && normalizeKiroUpstreamModelId(model) === "claude-sonnet-5.5") {
+    if (!effort && resolveKiroThinkingBudget(body) === null) return undefined;
+    return {
+      thinking: { type: "adaptive" },
+      ...(effort ? { output_config: { effort } } : {}),
+    };
+  }
   if (!effort) return undefined;
   if (effortPath === "reasoning") {
     // Mirrors Kiro CLI/KAS buildEffortRequestFields("reasoning") for GPT.
