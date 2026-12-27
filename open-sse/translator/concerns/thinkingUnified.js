@@ -179,6 +179,10 @@ function toLevel(cfg) {
 }
 
 function normalizeOpenAILevel(level, supportedLevels) {
+  // Always-on models can map "none" to "minimal" even when their first tier is higher.
+  if (level === "minimal" && supportedLevels?.length && !supportedLevels.includes(level)) {
+    return supportedLevels.find((tier) => tier !== "none") ?? level;
+  }
   if (level !== "max" && level !== "ultra") return level;
   if (supportedLevels?.includes(level)) return level;
   if (level === "ultra" && supportedLevels?.includes("max")) return "max";
