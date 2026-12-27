@@ -555,6 +555,13 @@ export async function handleChatCore({ body, modelInfo, credentials, accountChan
     else if (claudeBinding) providerResponse = captureClaudeThinking(providerResponse, claudeBinding);
     else providerResponse = captureSignedTurns(providerResponse, reasoning);
   }
+  // With stream omitted, an OpenAI-compatible provider can return JSON even
+  // when we negotiated SSE. Keep it out of the SSE transform and combo peek.
+  if (stream && !clientRequestedStreaming &&
+      providerResponse.headers.get("content-type")?.split(";")[0].trim().toLowerCase() === "application/json") {
+    stream = false;
+  }
+
   const sharedCtx = { provider, model, body, stream, translatedBody, finalBody, requestStartTime, connectionId, apiKey, clientRawRequest, onRequestSuccess, pxpipe: pxpipeSummary, reqTag, log };
   const appendLog = (extra) => appendRequestLog({ model, provider, connectionId, ...extra }).catch(() => { });
   pending?.touch();
