@@ -1,10 +1,10 @@
 # Rerank documents
 
-`POST /v1/rerank` ranks a list of documents by relevance to a query. Configure a Cohere or Voyage AI connection in 9Router and pass your 9Router API key in the `Authorization` header. The request uses the upstream API key stored in the selected connection and respects the 9Router key's model allowlist.
+`POST /v1/rerank` ranks a list of documents by relevance to a query. Configure a Cohere or Voyage AI connection in Xrouter and pass your Xrouter API key in the `Authorization` header. The request uses the upstream API key stored in the selected connection and respects the Xrouter key's model allowlist.
 
 ```bash
-curl http://localhost:20128/v1/rerank \
-  -H "Authorization: Bearer $NINEROUTER_API_KEY" \
+curl http://127.0.0.1:21128/v1/rerank \
+  -H "Authorization: Bearer $XROUTER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
     "model": "cohere/rerank-v5.0-fast",

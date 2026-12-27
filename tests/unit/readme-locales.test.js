@@ -16,6 +16,24 @@ describe("Xrouter documentation", () => {
     expect(blocks(english)).toHaveLength(3);
   });
 
+  it("resolves the Persian usage link and the live and direct API examples", () => {
+    const fa = new URL("i18n/README.fa_IR.md", root);
+    const usage = new URL("docs/usage-by-key.md", root);
+    expect(urls(read(fa)).map(link => new URL(link, fa).href)).toContain(usage.href);
+    const guide = new URL("docs/live-and-direct.md", root);
+    const content = read(guide);
+    expect(content).toContain("/v1/live/sessions");
+    expect(content).toContain("/v1/realtime");
+    expect(content).toContain("GenerativeService.BidiGenerateContent");
+    const links = urls(content);
+    for (const name of ["usage-by-key", "rerank", "moderations", "ocr", "mistral-transcription", "stepfun"]) {
+      expect(links).toContain(name + ".md");
+      const example = read(new URL(name + ".md", guide));
+      expect(example).toContain("http://127.0.0.1:21128");
+      expect(example).not.toContain("NINEROUTER_API_KEY");
+    }
+  });
+
   it.each(LOCALES)("links %s to the other languages and uses the same commands", locale => {
     const file = guide(locale);
     const text = read(file);
@@ -43,6 +61,11 @@ describe("Xrouter documentation", () => {
     const expected = LOCALES.filter(other => other !== locale).map(code => guide(code).href);
     for (const path of ["LICENSE", "XROUTER-SOURCES.md", "Start-Xrouter.cmd", "README.upstream.md"]) {
       expected.push(new URL(path, root).href);
+    }
+    if (locale === "en" || locale === "fa") {
+      for (const path of ["docs/live-and-direct.md", "docs/usage-by-key.md"]) {
+        expected.push(new URL(path, root).href);
+      }
     }
     expect(local.map(url => url.href).sort()).toEqual(expected.sort());
     expect(links.filter(url => url.startsWith("http")).sort())
