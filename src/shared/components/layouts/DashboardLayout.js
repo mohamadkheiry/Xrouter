@@ -91,14 +91,15 @@ export default function DashboardLayout({ children }) {
       )}
 
       {/* Sidebar - Desktop */}
-      <div className="hidden lg:flex p-3 pr-0">
+      <div className="hidden lg:flex p-3 pe-0">
         <Sidebar />
       </div>
 
       {/* Sidebar - Mobile */}
       <div
-        className={`lg-mobile-sidebar fixed inset-y-0 left-0 z-50 p-3 transform lg:hidden transition-transform duration-500 [transition-timing-function:var(--lg-ease-spring)] ${
-          sidebarOpen ? "translate-x-0" : "-translate-x-[110%]"
+        inert={!sidebarOpen}
+        className={`lg-mobile-sidebar fixed inset-y-0 start-0 z-50 max-w-full p-3 transform lg:hidden transition-transform duration-500 [transition-timing-function:var(--lg-ease-spring)] ${
+          sidebarOpen ? "translate-x-0" : "-translate-x-[110%] rtl:translate-x-[110%]"
         }`}
       >
         <Sidebar onClose={() => setSidebarOpen(false)} />

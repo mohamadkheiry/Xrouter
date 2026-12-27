@@ -192,6 +192,7 @@ export default function Header({ onMenuClick, showMenuButton = true }) {
   const pathname = usePathname();
   const [displayName, setDisplayName] = useState("");
   const [loginMethod, setLoginMethod] = useState("");
+  const showAccount = displayName && (loginMethod === "OIDC" || loginMethod === "SAML");
 
   // Memoize page info to prevent unnecessary recalculations
   const pageInfo = useMemo(() => getPageInfo(pathname), [pathname]);
@@ -235,14 +236,14 @@ export default function Header({ onMenuClick, showMenuButton = true }) {
   };
 
   return (
-    <header className="shrink-0 flex items-center justify-between gap-3 px-4 lg:px-6 py-2 z-20">
+    <header className="shrink-0 flex flex-wrap items-center justify-between gap-3 px-4 lg:px-6 py-2 z-20">
       {/* Mobile menu button */}
       <div className="flex items-center gap-3 lg:hidden shrink-0">
         {showMenuButton && (
           <button
             type="button"
             onClick={onMenuClick}
-            className="p-2 -ml-2 rounded-full text-text-main hover:text-primary hover:bg-white/45 dark:hover:bg-white/8 transition-colors"
+            className="p-2 -ms-2 rounded-full text-text-main hover:text-primary hover:bg-white/45 dark:hover:bg-white/8 transition-colors"
             aria-label="Open navigation"
           >
             <span className="material-symbols-outlined">menu</span>
@@ -262,7 +263,7 @@ export default function Header({ onMenuClick, showMenuButton = true }) {
                 }`}
               >
                 {index > 0 && (
-                  <span className="material-symbols-outlined text-text-muted text-base hidden sm:inline">
+                  <span className="material-symbols-outlined text-text-muted text-base hidden sm:inline rtl:-scale-x-100">
                     chevron_right
                   </span>
                 )}
@@ -313,27 +314,28 @@ export default function Header({ onMenuClick, showMenuButton = true }) {
         ) : null}
       </div>
 
-      {/* Right actions */}
-      <div className="flex items-center gap-1.5 shrink-0">
-        {displayName && (loginMethod === "OIDC" || loginMethod === "SAML") && (
-          <div
-            className="hidden sm:flex h-9 items-center max-w-[220px] px-3 rounded-full lg-inset text-xs text-text-muted truncate"
-            title={displayName}
-          >
-            <span aria-hidden="true" className="material-symbols-outlined mr-1.5 text-primary" style={{ fontSize: "14px" }}>person</span>
-            <span className="truncate">{displayName}</span>
-            <span className="ml-2 shrink-0 rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-primary">
-              {loginMethod}
-            </span>
-          </div>
-        )}
+      {showAccount && (
+        <div
+          className="hidden sm:flex h-9 items-center gap-1.5 max-w-[220px] px-3 rounded-full lg-inset text-xs text-text-muted truncate"
+          title={displayName}
+        >
+          <span aria-hidden="true" className="material-symbols-outlined text-primary" style={{ fontSize: "14px" }}>person</span>
+          <bdi className="truncate">{displayName}</bdi>
+          <span className="shrink-0 rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-primary">
+            {loginMethod}
+          </span>
+        </div>
+      )}
+      <div className={`order-last flex basis-full min-w-0 items-center gap-1.5 empty:hidden ${
+        showAccount ? "xl:order-none xl:basis-auto" : "md:order-none md:basis-auto"
+      }`}>
         <HeaderFilter />
         <HeaderSearch />
-        <div className="flex h-9 items-center gap-0.5 rounded-full lg-inset p-0.5">
-          <ThemeToggle />
-          <HeaderLanguage />
-          <HeaderMenu onLogout={handleLogout} />
-        </div>
+      </div>
+      <div className="flex h-9 shrink-0 items-center gap-0.5 rounded-full lg-inset p-0.5">
+        <ThemeToggle />
+        <HeaderLanguage />
+        <HeaderMenu onLogout={handleLogout} />
       </div>
 
     </header>
@@ -349,12 +351,12 @@ function HeaderFilter() {
   if (!visible) return null;
 
   return (
-    <div className="relative w-[120px] sm:w-[140px]">
+    <div className="relative min-w-0 flex-[2] md:flex-none md:w-[140px]">
       <select
         value={value}
         onChange={(e) => setValue(e.target.value)}
         aria-label="Filter"
-        className="w-full h-9 pl-3 rounded-full lg-inset appearance-none text-sm text-text-main cursor-pointer focus:outline-none focus:ring-2 focus:ring-brand-500/25 focus:border-brand-500/40 transition-all"
+        className="w-full h-9 ps-3 rounded-full lg-inset appearance-none text-sm text-text-main cursor-pointer focus:outline-none focus:ring-2 focus:ring-brand-500/25 focus:border-brand-500/40 transition-all"
       >
         {options.map((option) => (
           <option key={option.value} value={option.value}>
@@ -375,9 +377,9 @@ function HeaderSearch() {
   if (!visible) return null;
 
   return (
-    <div className="relative w-[160px] sm:w-[220px]">
-      <span className="material-symbols-outlined absolute left-2.5 top-1/2 -translate-y-1/2 text-text-muted pointer-events-none" style={{ fontSize: "18px" }}>
-        search
+    <div className="relative min-w-0 flex-[3] md:flex-none md:w-[220px]">
+      <span className="absolute start-2.5 top-1/2 -translate-y-1/2 flex text-text-muted pointer-events-none" aria-hidden="true">
+        <span className="material-symbols-outlined text-[18px]">search</span>
       </span>
       <input
         type="text"
@@ -385,13 +387,13 @@ function HeaderSearch() {
         onChange={(e) => setQuery(e.target.value)}
         placeholder={placeholder}
         aria-label={placeholder || "Search"}
-        className="w-full h-9 pl-8 pr-8 rounded-full lg-inset text-sm text-text-main placeholder:text-text-muted/70 focus:outline-none focus:ring-2 focus:ring-brand-500/25 focus:border-brand-500/40 transition-all"
+        className="w-full h-9 px-8 rounded-full lg-inset text-sm text-text-main placeholder:text-text-muted/70 focus:outline-none focus:ring-2 focus:ring-brand-500/25 focus:border-brand-500/40 transition-all"
       />
       {query && (
         <button
           type="button"
           onClick={() => setQuery("")}
-          className="absolute right-1 top-1/2 -translate-y-1/2 text-text-muted hover:text-text-main p-0.5 rounded"
+          className="absolute end-1 top-1/2 -translate-y-1/2 text-text-muted hover:text-text-main p-0.5 rounded"
           aria-label="Clear search"
         >
           <span className="material-symbols-outlined" style={{ fontSize: "16px" }}>close</span>

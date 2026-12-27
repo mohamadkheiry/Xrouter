@@ -1,21 +1,24 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useSyncExternalStore } from "react";
 import { Card, Button, Toggle, Input } from "@/shared/components";
 import Modal, { ConfirmModal } from "@/shared/components/Modal";
 import LanguageSwitcher from "@/shared/components/LanguageSwitcher";
 import { useTheme } from "@/shared/hooks/useTheme";
 import { cn } from "@/shared/utils/cn";
 import { APP_CONFIG } from "@/shared/constants/config";
-import { getPreferredLocale } from "@/i18n/preference";
+import { useLocale } from "@/i18n/useLocale";
+import { FONT_LABELS } from "@/i18n/fontLabels";
+import { LOCALE_NAMES } from "@/i18n/config";
 import { LOCALE_FLAGS } from "@/shared/constants/locales";
+
+// A change of host loads a new document. Keep the server snapshot deterministic.
+const subscribeToHost = () => () => {};
+const isRemote = () => !["localhost", "127.0.0.1", "::1", "[::1]"].includes(window.location.hostname);
 
 export default function ProfilePage() {
   const { theme, setTheme, isDark } = useTheme();
-  const [locale, setLocale] = useState("en");
-  useEffect(() => {
-    setLocale(getPreferredLocale());
-  }, []);
+  const locale = useLocale();
   const [langOpen, setLangOpen] = useState(false);
   const [shutdownOpen, setShutdownOpen] = useState(false);
   const [isShuttingDown, setIsShuttingDown] = useState(false);
@@ -75,11 +78,7 @@ export default function ProfilePage() {
   const [proxyLoading, setProxyLoading] = useState(false);
   const [proxyTestLoading, setProxyTestLoading] = useState(false);
 
-  const [isRemoteHost, setIsRemoteHost] = useState(false);
-  useEffect(() => {
-    if (typeof window !== "undefined")
-      setIsRemoteHost(!["localhost", "127.0.0.1", "::1"].includes(window.location.hostname));
-  }, []);
+  const isRemoteHost = useSyncExternalStore(subscribeToHost, isRemote, () => false);
 
   useEffect(() => {
     fetch("/api/settings")
@@ -842,14 +841,14 @@ export default function ProfilePage() {
             <div className="size-10 rounded-lg bg-blue-500/10 text-blue-500 flex items-center justify-center shrink-0">
               <span className="material-symbols-outlined text-[20px]">language</span>
             </div>
-            <h3 className="text-base sm:text-lg font-semibold">Language</h3>
+            <h3 data-i18n-skip="true" className="text-base sm:text-lg font-semibold">{FONT_LABELS[locale][0]}</h3>
           </div>
           <button
             onClick={() => setLangOpen(true)}
             className="flex items-center justify-between w-full p-3 rounded-lg bg-bg border border-border hover:border-brand-500/50 transition-colors"
             data-i18n-skip="true"
           >
-            <span className="text-sm text-text-muted">Display language</span>
+            <span className="text-sm text-text-muted">{LOCALE_NAMES[locale]}</span>
             <span className="text-2xl">{LOCALE_FLAGS[locale] || "🌐"}</span>
           </button>
         </Card>
@@ -1649,10 +1648,7 @@ export default function ProfilePage() {
       <LanguageSwitcher
         hideTrigger
         isOpen={langOpen}
-        onClose={(next) => {
-          setLangOpen(false);
-          setLocale(next);
-        }}
+        onClose={() => setLangOpen(false)}
       />
       <ConfirmModal
         isOpen={shutdownOpen}

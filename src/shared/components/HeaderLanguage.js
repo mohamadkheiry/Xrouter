@@ -1,17 +1,14 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { getPreferredLocale } from "@/i18n/preference";
+import { useState } from "react";
+import { useLocale } from "@/i18n/useLocale";
+import { FONT_LABELS } from "@/i18n/fontLabels";
 import { LOCALE_FLAGS } from "@/shared/constants/locales";
 import LanguageSwitcher from "./LanguageSwitcher";
 
 export default function HeaderLanguage() {
   const [open, setOpen] = useState(false);
-  const [locale, setLocale] = useState("en");
-
-  useEffect(() => {
-    setLocale(getPreferredLocale());
-  }, [open]);
+  const locale = useLocale();
 
   return (
     <>
@@ -19,8 +16,9 @@ export default function HeaderLanguage() {
         type="button"
         onClick={() => setOpen(true)}
         className="flex size-8 items-center justify-center rounded-full text-text-muted hover:text-text-main hover:bg-white/45 dark:hover:bg-white/8 transition-all"
-        title="Language"
-        aria-label="Change language"
+        data-i18n-skip="true"
+        title={FONT_LABELS[locale][0]}
+        aria-label={FONT_LABELS[locale][0]}
         aria-haspopup="dialog"
         aria-expanded={open}
       >
@@ -30,10 +28,7 @@ export default function HeaderLanguage() {
       <LanguageSwitcher
         hideTrigger
         isOpen={open}
-        onClose={(next) => {
-          setOpen(false);
-          setLocale(next);
-        }}
+        onClose={() => setOpen(false)}
       />
     </>
   );
