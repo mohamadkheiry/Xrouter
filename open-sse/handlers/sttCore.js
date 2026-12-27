@@ -372,6 +372,11 @@ async function transcribeOpenAICompatible(cfg, file, model, token, formData) {
     const v = formData.get(k);
     if (v !== null && v !== undefined && v !== "") fd.append(k, v);
   }
+  // Preserve multipart order even when clients mix bracketed and bare field names.
+  for (const [key, value] of formData) {
+    if (key !== "timestamp_granularities[]" && key !== "timestamp_granularities") continue;
+    if (typeof value === "string" && value.trim()) fd.append("timestamp_granularities[]", value);
+  }
   const res = await fetch(cfg.baseUrl, { method: "POST", headers: buildAuthHeaders(cfg, token), body: fd });
   if (!res.ok) return upstreamError(res);
   const ct = res.headers.get("content-type") || "application/json";
