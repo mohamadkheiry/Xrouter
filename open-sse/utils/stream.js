@@ -6,7 +6,7 @@ import { appendRequestLog } from "@/lib/usageDb.js";
 import { extractUsage, mergeUsage, hasValidUsage, estimateUsage, logUsage, addBufferToUsage, filterUsageForFormat, COLORS } from "./usageTracking.js";
 import { parseSSELine, hasValuableContent, fixInvalidId, formatSSE, ensureStreamToolCallIds } from "./streamHelpers.js";
 import { restoreToolNames } from "./opencodeFingerprint.js";
-import { getOpenAIResponsesEventName, isOpenAIResponsesTerminalEvent, isStreamFailure, formatIncompleteOpenAIResponsesStreamFailure } from "./responsesStreamHelpers.js";
+import { createResponsesOutputTracker, getOpenAIResponsesEventName, isOpenAIResponsesTerminalEvent, isStreamFailure, formatIncompleteOpenAIResponsesStreamFailure } from "./responsesStreamHelpers.js";
 import { dbg, isDebugEnabled } from "./debugLog.js";
 
 import { SSE_DONE, SSE_HEADERS, SSE_HEADERS_NO_BUFFER } from "./sseConstants.js";
@@ -94,6 +94,9 @@ export function createSSEStream(options = {}) {
   const eventTypeCounts = {};
 
   // Track Responses API event framing for same-format passthrough (codex)
+  const keepsOpenAIResponsesFormat = targetFormat === FORMATS.OPENAI_RESPONSES && sourceFormat === FORMATS.OPENAI_RESPONSES;
+  const trackOutput = keepsOpenAIResponsesFormat || (mode === STREAM_MODE.PASSTHROUGH && PROVIDERS[provider]?.format === FORMATS.OPENAI_RESPONSES)
+    ? createResponsesOutputTracker() : null;
   let currentOpenAIResponsesEvent = null;
   let passthroughErrorEvent = false;
   let openAIResponsesTerminalSeen = false;
@@ -193,9 +196,16 @@ export function createSSEStream(options = {}) {
 
           // An SSE event name can arrive before its data in a separate chunk.
           // Ignore empty events and keep the forwarded payload unchanged.
-          if (!trimmed) passthroughErrorEvent = false;
-          else if (trimmed.startsWith("event:")) passthroughErrorEvent = isStreamFailure(trimmed.slice(6).trim());
-          else if (passthroughErrorEvent && trimmed.startsWith("data:")) reportTerminal(true);
+          if (!trimmed) {
+            passthroughErrorEvent = false;
+            currentOpenAIResponsesEvent = null;
+          } else if (trimmed.startsWith("event:")) {
+            const event = trimmed.slice(6).trim();
+            if (trackOutput) currentOpenAIResponsesEvent = event;
+            passthroughErrorEvent = isStreamFailure(event);
+          } else if (passthroughErrorEvent && trimmed.startsWith("data:")) {
+            reportTerminal(true);
+          }
 
           // Upstream already sent the sentinel; flush() must not append a second one.
           if (trimmed.startsWith("data:") && trimmed.slice(5).trim() === "[DONE]") {
@@ -300,6 +310,8 @@ export function createSSEStream(options = {}) {
 
               if (parsed?.type === CLAUDE_MESSAGE_STOP) reportTerminal();
               responsesTerminal = isOpenAIResponsesTerminalEvent(currentOpenAIResponsesEvent, parsed);
+              if (trackOutput?.(currentOpenAIResponsesEvent, parsed)) fieldsInjected = true;
+              currentOpenAIResponsesEvent = null;
 
               const isFinishChunk = parsed.choices?.[0]?.finish_reason;
               if (isFinishChunk && !hasValidUsage(parsed.usage)) {
@@ -348,7 +360,6 @@ export function createSSEStream(options = {}) {
 
         // Responses API same-format passthrough: preserve event framing + track terminal state
         const isOpenAIResponsesStream = targetFormat === FORMATS.OPENAI_RESPONSES;
-        const keepsOpenAIResponsesFormat = isOpenAIResponsesStream && sourceFormat === FORMATS.OPENAI_RESPONSES;
         const openAIResponsesEventName = isOpenAIResponsesStream
           ? getOpenAIResponsesEventName(currentOpenAIResponsesEvent, parsed)
           : null;
@@ -436,6 +447,7 @@ export function createSSEStream(options = {}) {
 
         // Responses same-format passthrough: re-emit with original event framing
         if (keepsOpenAIResponsesFormat && openAIResponsesEventName) {
+          trackOutput(openAIResponsesEventName, parsed);
           const output = formatSSE({ event: openAIResponsesEventName, data: parsed }, sourceFormat);
           reqLogger?.appendConvertedChunk?.(output);
           controller.enqueue(sharedEncoder.encode(output));
@@ -510,6 +522,12 @@ export function createSSEStream(options = {}) {
       try {
         const remaining = decoder.decode();
         if (remaining) buffer += remaining;
+
+        // A final data line without a newline must pass through the same
+        // item recovery and terminal detection as normally framed events.
+        if (trackOutput && /^data:\s*\{/.test(buffer.trim())) {
+          this.transform(sharedEncoder.encode("\n\n"), controller);
+        }
 
         if (mode === STREAM_MODE.PASSTHROUGH) {
           // An unterminated trailing "data: [DONE]" is the upstream sentinel: don't
@@ -597,7 +615,6 @@ export function createSSEStream(options = {}) {
         }
 
         // Synthesize response.failed if a Responses passthrough stream never reached a terminal event
-        const keepsOpenAIResponsesFormat = targetFormat === FORMATS.OPENAI_RESPONSES && sourceFormat === FORMATS.OPENAI_RESPONSES;
         if (keepsOpenAIResponsesFormat && !openAIResponsesTerminalSeen) {
           reportTerminal(true);
           const failedOutput = formatIncompleteOpenAIResponsesStreamFailure();
