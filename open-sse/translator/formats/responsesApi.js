@@ -1,5 +1,19 @@
 import { ROLE, OPENAI_BLOCK, RESPONSES_ITEM } from "../schema/index.js";
 
+export const MAX_RESPONSES_TOOL_NAME_LEN = 128;
+
+// Responses uses a flat function selector. Match the normalization of tool
+// declarations so a named choice still points to the same tool after conversion.
+export function normalizeResponsesToolChoice(choice) {
+  if (["auto", "required", "none"].includes(choice?.type)) return choice.type;
+  if (choice?.type !== OPENAI_BLOCK.FUNCTION) return choice;
+  const rawName = choice.name ?? choice.function?.name;
+  if (typeof rawName !== "string") return choice;
+  const name = rawName.trim().slice(0, MAX_RESPONSES_TOOL_NAME_LEN);
+  if (choice.function) return { type: OPENAI_BLOCK.FUNCTION, name };
+  return { ...choice, name };
+}
+
 /**
  * Normalize Responses API input to array format.
  * Accepts string or array, returns array of message items.

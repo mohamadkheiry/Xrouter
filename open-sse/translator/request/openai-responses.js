@@ -8,6 +8,8 @@ import { createHash } from "node:crypto";
 import { register } from "../index.js";
 import { FORMATS } from "../formats.js";
 import {
+  MAX_RESPONSES_TOOL_NAME_LEN as MAX_TOOL_NAME_LEN,
+  normalizeResponsesToolChoice,
   normalizeResponsesInput,
   clampResponsesCallId,
   coerceResponsesArguments,
@@ -16,7 +18,6 @@ import {
 import { ROLE, OPENAI_BLOCK, RESPONSES_ITEM } from "../schema/index.js";
 import { RESPONSES_NAMESPACES, RESPONSES_TOOL } from "../schema/blocks.js";
 
-const MAX_TOOL_NAME_LEN = 128;
 const DEFAULT_NAMESPACE = "functions";
 const READABLE_NAME_LENGTH = 28;
 const DIGEST_LENGTH = 24;
@@ -404,6 +405,7 @@ export function openaiToOpenAIResponsesRequest(model, body, stream, credentials)
   // Body already in Responses API format (e.g. Cursor CLI calling /chat/completions with input[])
   if (body.input) {
     const out = { ...body, model, stream: true };
+    if (body.tool_choice !== undefined) out.tool_choice = normalizeResponsesToolChoice(body.tool_choice);
     if (out.max_output_tokens === undefined) {
       if (out.max_completion_tokens !== undefined) out.max_output_tokens = out.max_completion_tokens;
       else if (out.max_tokens !== undefined) out.max_output_tokens = out.max_tokens;
@@ -527,6 +529,7 @@ export function openaiToOpenAIResponsesRequest(model, body, stream, credentials)
   }
 
   // Pass through other relevant fields
+  if (body.tool_choice !== undefined) result.tool_choice = normalizeResponsesToolChoice(body.tool_choice);
   if (body.temperature !== undefined) result.temperature = body.temperature;
   if (body.max_output_tokens !== undefined) {
     result.max_output_tokens = body.max_output_tokens;
