@@ -5,6 +5,7 @@ import { refreshWithRetry } from "../services/tokenRefresh.js";
 import { getEmbeddingAdapter } from "./embeddingProviders/index.js";
 import { PROVIDER_ID_TO_ALIAS, getModelParams } from "../config/providerModels.js";
 import { resolveInputType } from "../config/embeddingParams.js";
+import { resolveNimModelId } from "../config/nvidiaModelId.js";
 
 /**
  * Resolve `input_type` for models that declare it (registry `models[].params`).
@@ -31,7 +32,8 @@ export async function handleEmbeddingsCore({
   onCredentialsRefreshed,
   onRequestSuccess,
 }) {
-  const { provider, model } = modelInfo;
+  const { provider } = modelInfo;
+  const model = resolveNimModelId(provider, modelInfo.model);
 
   // Validate input
   const input = body.input;

@@ -30,6 +30,7 @@ import { capabilitiesFromServiceKind, getCapabilitiesForModel, aggregateComboCap
 import { getThinkingLevels } from "open-sse/providers/thinkingLevels.js";
 import { getAzureDeploymentPool } from "open-sse/providers/azureDeployment.js";
 import { filterMuseCatalog } from "open-sse/providers/models/helpers.js";
+import { compactNimModelId, resolveNimModelId } from "open-sse/config/nvidiaModelId.js";
 
 // Qoder shares one live resolver across intl (qoder) and CN (qoder-cn); the
 // credentials carry the provider id so qoderModels picks the right region's
@@ -679,7 +680,7 @@ export async function buildModelsList(kindFilter, options = {}) {
           return alias === staticAlias || alias === outputAlias || alias === providerId;
         })
         .map((m) => {
-          const modelId = String(m.id).trim();
+          const modelId = compactNimModelId(providerId, String(m.id).trim());
           if (modelId) customModelKindById.set(modelId, getModelKind(m) || LLM_KIND);
           return modelId;
         })
@@ -706,6 +707,7 @@ export async function buildModelsList(kindFilter, options = {}) {
           }
           return fullModel;
         })
+        .map(id => compactNimModelId(providerId, id))
         .filter((modelId) => typeof modelId === "string" && modelId.trim() !== "");
 
       const mergedModelIds = Array.from(new Set([...modelIds, ...customModelIds, ...aliasModelIds]));
@@ -714,11 +716,13 @@ export async function buildModelsList(kindFilter, options = {}) {
         // Resolve kind: prefer custom/live metadata, then static, then ID heuristics.
         const customKind = customModelKindById.get(modelId);
         const liveKind = liveModelKindById.get(modelId);
-        const kind = customKind || liveKind || staticModelKindById.get(modelId) || inferKindFromUnknownModelId(modelId, providerId);
+        const registryId = resolveNimModelId(providerId, modelId);
+        const kind = customKind || liveKind || staticModelKindById.get(registryId) || inferKindFromUnknownModelId(modelId, providerId);
         // imageToText custom models stay in the LLM list (vision-capable chat models)
         const allowAsLlm = kind === "imageToText" && kindFilter.includes(LLM_KIND);
         if (!kindFilter.includes(kind) && !allowAsLlm) continue;
         if (isDisabled(outputAlias, modelId) || isDisabled(staticAlias, modelId) || isDisabled(providerId, modelId)) continue;
+        if (registryId !== modelId && isDisabled(providerId, registryId)) continue;
 
         const model = {
           id: `${outputAlias}/${modelId}`,
