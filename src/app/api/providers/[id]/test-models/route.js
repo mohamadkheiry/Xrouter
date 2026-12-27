@@ -42,22 +42,23 @@ export async function POST(request, { params }) {
       return NextResponse.json({ error: "No models configured for this provider" }, { status: 400 });
     }
 
-    // Warm up with first model to trigger token refresh (if needed) before parallel calls.
-    // This prevents race condition where multiple requests concurrently refresh the same token.
-    const [first, ...rest] = models;
-    const firstKind = first.kind || first.type || "llm";
-    const firstResult = await pingModelByKind(`${alias}/${first.id}`, firstKind, baseUrl);
-    const results = [{ modelId: first.id, name: first.name || first.id, ...firstResult }];
-
-    if (rest.length > 0) {
-      const restResults = await Promise.all(
-        rest.map(async (model) => {
-          const result = await pingModelByKind(`${alias}/${model.id}`, model.kind || model.type || "llm", baseUrl);
-          return { modelId: model.id, name: model.name || model.id, ...result };
-        })
-      );
-      results.push(...restResults);
+    async function probe(model) {
+      const identity = { modelId: model.id, name: model.name || model.id };
+      const kind = model.kind || model.type || "llm";
+      try {
+        const result = await pingModelByKind(`${alias}/${model.id}`, kind, baseUrl);
+        return { ...identity, ...result };
+      } catch (error) {
+        const message = error?.name === "TimeoutError" ? "Model test timed out" : "Model test failed";
+        return { ...identity, ok: false, error: message };
+      }
     }
+
+    // Warm up the first model separately to avoid racing token refreshes.
+    const [first, ...rest] = models;
+    const firstResult = await probe(first);
+    const restResults = await Promise.all(rest.map(probe));
+    const results = [firstResult, ...restResults];
 
     return NextResponse.json({ provider: providerId, connectionId: id, results });
   } catch (error) {
