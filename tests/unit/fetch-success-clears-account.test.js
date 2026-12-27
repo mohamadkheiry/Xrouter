@@ -95,6 +95,32 @@ describe("web fetch account state", () => {
     expect(mocks.markAccountUnavailable).not.toHaveBeenCalled();
   });
 
+  it.each(["<html>invalid</html>", '{"content":""}'])("retries a bad Ollama fetch body (%s) with the next account", async (body) => {
+    const { handleFetchCore } = await vi.importActual("open-sse/handlers/fetch/index.js");
+    mocks.handleFetchCore.mockImplementationOnce(handleFetchCore).mockImplementationOnce(handleFetchCore);
+    mocks.getProviderCredentials
+      .mockResolvedValueOnce({ apiKey: "test-1", connectionId: "first" })
+      .mockResolvedValueOnce({ apiKey: "test-2", connectionId: "second" });
+    mocks.markAccountUnavailable.mockResolvedValueOnce({ shouldFallback: true });
+    const headers = { "Content-Type": "text/html" };
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(new Response(body, { headers }))
+      .mockResolvedValueOnce(new Response('{"content":"recovered"}', { headers })));
+    try {
+      const response = await handleFetch(new Request("http://localhost/v1/web/fetch", {
+        method: "POST",
+        body: JSON.stringify({ provider: "ollama", url: "https://example.com" }),
+      }));
+      expect(mocks.markAccountUnavailable).toHaveBeenCalledWith(
+        "first", 502, expect.any(String), "ollama", "webfetch:ollama",
+      );
+      expect(mocks.clearAccountError).toHaveBeenCalledWith("second", expect.any(Object), "webfetch:ollama");
+      expect((await response.json()).content.text).toBe("recovered");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("scopes provider failures to web fetch", async () => {
     mocks.handleFetchCore.mockResolvedValue({
       success: false,
