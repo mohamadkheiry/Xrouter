@@ -7,6 +7,12 @@ const baseAdapter = createOpenAIEmbeddingAdapter("github");
 
 export default {
   ...baseAdapter,
+  // Copilot accepts batches even for a single text.
+  buildBody: (model, options) => {
+    const body = baseAdapter.buildBody(model, options);
+    if (typeof body.input === "string") body.input = [body.input];
+    return body;
+  },
   buildHeaders: (creds) => ({
     "Content-Type": "application/json",
     "Authorization": `Bearer ${creds.copilotToken || creds.providerSpecificData?.copilotToken || creds.accessToken}`,
