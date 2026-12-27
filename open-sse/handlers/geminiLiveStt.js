@@ -1,4 +1,5 @@
 import { Buffer } from "node:buffer";
+import { PROVIDER_MODELS } from "../config/providerModels.js";
 import { decodePcmAudio, MAX_AUDIO_SECONDS } from "./codexSttAudio.js";
 
 // Gemini Live API realtime STT transport.
@@ -113,7 +114,10 @@ export async function transcribeGeminiLive({ cfg, file, model, token, formData, 
   const systemText = instructionOverride
     || (language ? `${instruction} Language: ${language}.` : instruction);
   const wsUrl = toLiveWsUrl(cfg.baseUrl, token);
-  const transcriptionOnly = model.startsWith("gemini-3.5-transcribe-live");
+  // Dedicated transcribers (including versioned variants) require text output.
+  const transcriptionOnly = PROVIDER_MODELS.gemini.some(entry =>
+    entry.transcriptionOnly && (model === entry.id || model.startsWith(entry.id + "-"))
+  );
 
   return await new Promise((resolve, reject) => {
     let text = "";
