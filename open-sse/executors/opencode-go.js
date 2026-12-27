@@ -3,7 +3,10 @@ import { DefaultExecutor } from "./default.js";
 import { resolveSessionId } from "../utils/sessionManager.js";
 import { getModelTargetFormat } from "../config/providerModels.js";
 import { FORMATS } from "../translator/formats.js";
+import { OPENAI_BLOCK } from "../translator/schema/index.js";
 import {
+  MAX_RESPONSES_TOOL_NAME_LEN as MAX_TOOL_NAME_LEN,
+  normalizeResponsesToolChoice,
   normalizeResponsesInput,
   clampResponsesCallId,
   coerceResponsesArguments,
@@ -15,7 +18,6 @@ const SESSION_FIELD = "_opencodeGoSession";
 const MAX_SESSION_LENGTH = 256;
 
 const RESPONSES_BASE_URL = "https://opencode.ai/inference/go/openai/v1/responses";
-const MAX_TOOL_NAME_LEN = 128;
 
 function normalizeSession(value) {
   if (typeof value !== "string") return null;
@@ -66,18 +68,17 @@ function normalizeResponsesTools(body) {
     // by strict Responses backends, so fill in the empty properties map.
     if (parameters.type === "object" && !parameters.properties) parameters = { ...parameters, properties: {} };
     for (const k of Object.keys(tool)) delete tool[k];
-    tool.type = "function";
+    tool.type = OPENAI_BLOCK.FUNCTION;
     tool.name = name.slice(0, MAX_TOOL_NAME_LEN);
     if (description) tool.description = description;
     tool.parameters = parameters;
     validNames.add(tool.name);
     return true;
   });
-  if (body.tool_choice && typeof body.tool_choice === "object" && !Array.isArray(body.tool_choice)) {
-    if (body.tool_choice.type === "function") {
-      const n = typeof body.tool_choice.name === "string" ? body.tool_choice.name.trim() : "";
-      if (!n || !validNames.has(n)) delete body.tool_choice;
-    }
+  if (body.tool_choice !== undefined) {
+    const choice = normalizeResponsesToolChoice(body.tool_choice);
+    if (choice?.type === OPENAI_BLOCK.FUNCTION && !validNames.has(choice.name)) delete body.tool_choice;
+    else body.tool_choice = choice;
   }
 }
 
