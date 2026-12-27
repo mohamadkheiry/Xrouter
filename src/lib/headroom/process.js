@@ -65,19 +65,23 @@ export async function startHeadroomProxy({ port = DEFAULT_PORT, codeAware = fals
   if (existing) return { pid: existing, alreadyRunning: true };
 
   ensureDir();
+  const args = ["proxy", "--port", String(safePort), ...extrasProxyArgs({ codeAware, kompress })];
   // spawn stdio requires fd numbers, not WriteStream objects.
   const outFd = fs.openSync(LOG_FILE, "a");
-
-  const args = ["proxy", "--port", String(safePort), ...extrasProxyArgs({ codeAware, kompress })];
-  const child = spawn(binary, args, {
-    stdio: ["ignore", outFd, outFd],
-    detached: true,
-    windowsHide: true,
-    env: { ...process.env },
-  });
+  let child;
+  try {
+    child = spawn(binary, args, {
+      stdio: ["ignore", outFd, outFd],
+      detached: true,
+      windowsHide: true,
+      env: { ...process.env },
+    });
+  } finally {
+    // The child inherits its own copy during spawn. The parent can release its copy now.
+    fs.closeSync(outFd);
+  }
 
   if (!child.pid) {
-    fs.closeSync(outFd);
     const err = new Error("Failed to spawn headroom proxy");
     err.code = "SPAWN_FAILED";
     throw err;
@@ -85,26 +89,30 @@ export async function startHeadroomProxy({ port = DEFAULT_PORT, codeAware = fals
 
   child.unref();
   writePid(child.pid);
+  const clearOwnPid = () => {
+    if (readPid() === child.pid) clearPid();
+  };
+  child.once("exit", clearOwnPid);
 
   // Wait until the process either stays alive briefly (success) or exits fast (failure).
   await new Promise((resolve, reject) => {
-    const startupTimer = setTimeout(() => {
-      if (isPidAlive(child.pid)) resolve();
-      else reject(new Error("headroom proxy exited during startup — see proxy.log"));
-    }, STARTUP_TIMEOUT_MS);
-
-    child.once("exit", (code) => {
+    const onEarlyExit = (code) => {
       clearTimeout(startupTimer);
-      clearPid();
-      fs.closeSync(outFd);
       const e = new Error(`headroom proxy exited early (code=${code}) — see proxy.log`);
       e.code = "EARLY_EXIT";
       reject(e);
-    });
+    };
+    const startupTimer = setTimeout(() => {
+      child.removeListener("exit", onEarlyExit);
+      if (isPidAlive(child.pid)) resolve();
+      else {
+        child.removeListener("exit", clearOwnPid);
+        clearOwnPid();
+        reject(new Error("headroom proxy exited during startup — see proxy.log"));
+      }
+    }, STARTUP_TIMEOUT_MS);
+    child.once("exit", onEarlyExit);
   });
-
-  // Close parent's copy of the fd; child retains its own after unref.
-  fs.closeSync(outFd);
 
   return { pid: child.pid, alreadyRunning: false };
 }
