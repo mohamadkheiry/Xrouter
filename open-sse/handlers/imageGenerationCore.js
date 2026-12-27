@@ -2,8 +2,18 @@ import { createErrorResult, parseUpstreamError, formatProviderError } from "../u
 import { HTTP_STATUS } from "../config/runtimeConfig.js";
 import { refreshWithRetry } from "../services/tokenRefresh.js";
 import { getExecutor } from "../executors/index.js";
+import { sniffImageFormat } from "../executors/chatgpt-web/imageSniff.js";
 import { getImageAdapter } from "./imageProviders/index.js";
 import { readImageUsage, urlToBase64 } from "./imageProviders/_base.js";
+
+function resolveImageFormat(bytes, outputFormat) {
+  // Providers can ignore output_format or return JPEG by default.
+  const detected = sniffImageFormat(bytes);
+  if (detected) return detected;
+  const requested = String(outputFormat || "").toLowerCase();
+  if (requested === "jpg" || requested === "jpeg") return "jpeg";
+  return requested === "webp" ? "webp" : "png";
+}
 
 function serializeRequestBody(requestBody) {
   if (typeof FormData !== "undefined" && requestBody instanceof FormData) return requestBody;
@@ -58,7 +68,7 @@ export async function handleImageGenerationCore({
     await onRequestSuccess?.(tokens);
   }
 
-  async function normalizeResult(raw) {
+  async function buildImageResult(raw) {
     const normalized = adapter.normalize(raw, body.prompt);
     const result = normalized.created && Array.isArray(normalized.data) ? normalized : raw;
     // Some adapters return a prompt-only placeholder when no image was generated.
@@ -67,7 +77,37 @@ export async function handleImageGenerationCore({
       const usage = readImageUsage(raw.usageMetadata ?? raw.response?.usageMetadata ?? raw.usage);
       await reportSuccess(usage?.tokens);
     }
-    return result;
+
+    if (binaryOutput) {
+      const first = result.data?.[0];
+      let b64 = first?.b64_json;
+      if (!b64 && first?.url) {
+        try { b64 = await urlToBase64(first.url); } catch {}
+      }
+      if (b64) {
+        const bytes = Buffer.from(b64, "base64");
+        const format = resolveImageFormat(bytes, body.output_format);
+        const extension = format === "jpeg" ? "jpg" : format;
+        return {
+          success: true,
+          response: new Response(bytes, {
+            headers: {
+              "Content-Type": `image/${format}`,
+              "Content-Disposition": `inline; filename="image.${extension}"`,
+              "Access-Control-Allow-Origin": "*",
+              ...adapter.binaryResponseHeaders?.(result),
+            },
+          }),
+        };
+      }
+    }
+
+    return {
+      success: true,
+      response: new Response(JSON.stringify(result), {
+        headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" },
+      }),
+    };
   }
 
   // Executor-delegating adapters: skip manual URL/headers/body, use the proven executor flow
@@ -75,33 +115,7 @@ export async function handleImageGenerationCore({
     try {
       log?.debug?.("IMAGE", `${provider.toUpperCase()} | ${model} | prompt="${body.prompt.slice(0, 50)}..." (executor)`);
       const responseBody = await adapter.executeViaExecutor(model, body, credentials, log);
-      const finalBody = await normalizeResult(responseBody);
-
-      if (binaryOutput) {
-        const first = finalBody.data?.[0];
-        let b64 = first?.b64_json;
-        if (!b64 && first?.url) {
-          try { b64 = await urlToBase64(first.url); } catch {}
-        }
-        if (b64) {
-          const buf = Buffer.from(b64, "base64");
-          const fmt = (body.output_format || "png").toLowerCase();
-          const mime = fmt === "jpeg" || fmt === "jpg" ? "image/jpeg" : fmt === "webp" ? "image/webp" : "image/png";
-          return {
-            success: true,
-            response: new Response(buf, {
-              headers: { "Content-Type": mime, "Content-Disposition": `inline; filename="image.${fmt === "jpeg" ? "jpg" : fmt}"`, "Access-Control-Allow-Origin": "*" },
-            }),
-          };
-        }
-      }
-
-      return {
-        success: true,
-        response: new Response(JSON.stringify(finalBody), {
-          headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" },
-        }),
-      };
+      return await buildImageResult(responseBody);
     } catch (error) {
       const status = error.status || HTTP_STATUS.BAD_GATEWAY;
       const errMsg = formatProviderError(error, provider, model, status);
@@ -230,40 +244,5 @@ export async function handleImageGenerationCore({
     return createErrorResult(HTTP_STATUS.BAD_GATEWAY, parseError.message || `Invalid response from ${provider}`);
   }
 
-  const finalBody = await normalizeResult(parsed);
-
-  // Binary output: decode first b64_json (or fetch url) into raw bytes
-  if (binaryOutput) {
-    const first = finalBody.data?.[0];
-    let b64 = first?.b64_json;
-    if (!b64 && first?.url) {
-      try { b64 = await urlToBase64(first.url); } catch {}
-    }
-    if (b64) {
-      const buf = Buffer.from(b64, "base64");
-      const fmt = (body.output_format || "png").toLowerCase();
-      const mime = fmt === "jpeg" || fmt === "jpg" ? "image/jpeg" : fmt === "webp" ? "image/webp" : "image/png";
-      return {
-        success: true,
-        response: new Response(buf, {
-          headers: {
-            "Content-Type": mime,
-            "Content-Disposition": `inline; filename="image.${fmt === "jpeg" ? "jpg" : fmt}"`,
-            "Access-Control-Allow-Origin": "*",
-            ...adapter.binaryResponseHeaders?.(finalBody),
-          },
-        }),
-      };
-    }
-  }
-
-  return {
-    success: true,
-    response: new Response(JSON.stringify(finalBody), {
-      headers: {
-        "Content-Type": "application/json",
-        "Access-Control-Allow-Origin": "*",
-      },
-    }),
-  };
+  return buildImageResult(parsed);
 }
