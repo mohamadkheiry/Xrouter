@@ -1,0 +1,55 @@
+{
+  "name": "xrouter",
+  "private": true,
+  "version": "0.6.5-xrouter.1",
+  "description": "Xrouter CLI - Start and manage Xrouter server",
+  "bin": {
+    "xrouter": "./cli.js"
+  },
+  "files": [
+    "cli.js",
+    "src",
+    "hooks",
+    "app",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test tests/xrouter.test.js",
+    "dev": "nodemon -I --watch cli.js --watch src --watch hooks --ext js,json cli.js",
+    "build": "node scripts/build-cli.js",
+    "build:tray-arm64": "node scripts/buildTrayArm64.js",
+    "pack:cli": "npm run build && npm pack --pack-destination ..",
+    "postinstall": "node hooks/postinstall.js"
+  },
+  "dependencies": {
+    "enquirer": "^2.4.1",
+    "node-forge": "^1.4.5",
+    "node-machine-id": "^1.1.12",
+    "react": "19.2.1",
+    "react-dom": "19.2.1",
+    "confbox": "^0.2.4"
+  },
+  "comment_sqlite": "sql.js + better-sqlite3 are NOT bundled here. They are installed into ~/.xrouter/runtime/node_modules by hooks/postinstall.js (and re-checked at runtime by cli.js). This avoids Windows EBUSY errors when updating the global CLI, since native .node files no longer live under the locked install dir.",
+  "comment_systray": "Windows uses NotifyIcon. macOS/Linux install systray2 into ~/.xrouter/runtime. On Apple Silicon, use npm run build:tray-arm64 to build a native tray locally, or use Rosetta 2.",
+  "engines": {
+    "node": ">=20.18.1"
+  },
+  "keywords": [
+    "xrouter",
+    "cli",
+    "proxy",
+    "ai",
+    "api"
+  ],
+  "license": "MIT",
+  "devDependencies": {
+    "esbuild": "^0.25.12",
+    "nodemon": "^3.1.14"
+  },
+  "overrides": {
+    "minimatch": "^11.0.12",
+    "brace-expansion": "^5.0.13",
+    "semver@7": "^7.8.6"
+  }
+}

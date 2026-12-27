@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 64 64" fill="none">
+  <title>Xrouter</title>
+  <defs>
+    <linearGradient id="down" x1="13" y1="15" x2="51" y2="49" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#93aaff"/>
+      <stop offset="1" stop-color="#7168ff"/>
+    </linearGradient>
+    <linearGradient id="up" x1="12" y1="49" x2="51" y2="14" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#20c8ef"/>
+      <stop offset="1" stop-color="#4ef6cb"/>
+    </linearGradient>
+  </defs>
+  <rect x=".5" y=".5" width="63" height="63" rx="16" fill="#0c1929" stroke="#30455b"/>
+  <g stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M12 15h4c11 0 21 34 32 34h4" stroke="url(#down)"/>
+    <path d="M12 49h4c10 0 22-27 34-34" stroke="#0c1929" stroke-width="15"/>
+    <path d="M12 49h4c10 0 22-27 34-34M38 15h13v13" stroke="url(#up)"/>
+  </g>
+</svg>
