@@ -20,7 +20,7 @@ function MenuItem({ icon, label, onClick, trailing, danger }) {
       <span aria-hidden="true" className={`material-symbols-outlined text-[18px] ${danger ? "" : "text-text-muted"}`}>
         {icon}
       </span>
-      <span className="flex-1 text-left">{label}</span>
+      <span className="flex-1 text-start">{label}</span>
       {trailing && <span className="text-base">{trailing}</span>}
     </button>
   );
@@ -122,7 +122,7 @@ export default function HeaderMenu({ onLogout }) {
           <div
             ref={menuPanelRef}
             id="app-menu"
-            className="absolute right-0 top-full mt-2 w-60 lg-menu rounded-[16px] z-50 lg-materialize origin-top-right overflow-hidden p-1.5"
+            className="absolute end-0 top-full mt-2 w-60 lg-menu rounded-[16px] z-50 lg-materialize origin-top-right rtl:origin-top-left overflow-hidden p-1.5"
             role="menu"
             aria-label="App menu"
             onKeyDown={handleMenuKeyDown}

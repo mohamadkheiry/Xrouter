@@ -1,100 +1,75 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { LOCALES } from "@/i18n/config";
-import { getPreferredLocale, savePreferredLocale } from "@/i18n/preference";
+import { LOCALES, LOCALE_NAMES } from "@/i18n/config";
+import { LOCALE_FLAGS } from "@/shared/constants/locales";
+import { savePreferredLocale } from "@/i18n/preference";
 import { reloadTranslations } from "@/i18n/runtime";
+import { useLocale } from "@/i18n/useLocale";
+import { fontOptions, readFont, saveFont } from "@/i18n/fonts";
+import { FONT_LABELS } from "@/i18n/fontLabels";
 import { useDialogBehavior } from "./Modal";
 
-// Locale display names and flags - will be translated by runtime i18n
-const getLocaleInfo = (locale) => {
-  const locales = {
-    "en": { name: "English", flag: "🇺🇸" },
-    "vi": { name: "Tiếng Việt", flag: "🇻🇳" },
-    "zh-CN": { name: "简体中文", flag: "🇨🇳" },
-    "zh-TW": { name: "繁體中文", flag: "🇹🇼" },
-    "ja": { name: "日本語", flag: "🇯🇵" },
-    "pt-BR": { name: "Português (Brasil)", flag: "🇧🇷" },
-    "pt-PT": { name: "Português (Portugal)", flag: "🇵🇹" },
-    "ko": { name: "한국어", flag: "🇰🇷" },
-    "es": { name: "Español", flag: "🇪🇸" },
-    "de": { name: "Deutsch", flag: "🇩🇪" },
-    "fr": { name: "Français", flag: "🇫🇷" },
-    "he": { name: "עברית", flag: "🇮🇱" },
-    "ar": { name: "العربية", flag: "🇸🇦" },
-    "ru": { name: "Русский", flag: "🇷🇺" },
-    "pl": { name: "Polski", flag: "🇵🇱" },
-    "cs": { name: "Čeština", flag: "🇨🇿" },
-    "nl": { name: "Nederlands", flag: "🇳🇱" },
-    "tr": { name: "Türkçe", flag: "🇹🇷" },
-    "uk": { name: "Українська", flag: "🇺🇦" },
-    "tl": { name: "Tagalog", flag: "🇵🇭" },
-    "id": { name: "Indonesia", flag: "🇮🇩" },
-    "th": { name: "ไทย", flag: "🇹🇭" },
-    "km": { name: "ខ្មែរ", flag: "🇰🇭" },
-    "hi": { name: "हिन्दी", flag: "🇮🇳" },
-    "bn": { name: "বাংলা", flag: "🇧🇩" },
-    "ur": { name: "اردو", flag: "🇵🇰" },
-    "ro": { name: "Română", flag: "🇷🇴" },
-    "sv": { name: "Svenska", flag: "🇸🇪" },
-    "it": { name: "Italiano", flag: "🇮🇹" },
-    "el": { name: "Ελληνικά", flag: "🇬🇷" },
-    "hu": { name: "Magyar", flag: "🇭🇺" },
-    "fi": { name: "Suomi", flag: "🇫🇮" },
-    "da": { name: "Dansk", flag: "🇩🇰" },
-    "no": { name: "Norsk", flag: "🇳🇴" },
-    "fa": { name: "فارسی", flag: "🇮🇷" }
-  };
-  return locales[locale] || { name: locale, flag: "🌐" };
-};
+function FontPicker({ locale, disabled }) {
+  const [, label, defaultName, systemName, sample] = FONT_LABELS[locale];
+  const [font, setFont] = useState(() => readFont(locale));
+  const selectId = useId();
+
+  return (
+    <div data-i18n-skip="true" className="space-y-3 border-b border-border p-4 sm:px-6">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <label htmlFor={selectId} className="flex flex-wrap items-baseline gap-2 text-sm font-medium">
+          {label}
+          <bdi className="text-xs text-text-muted">{LOCALE_NAMES[locale]}</bdi>
+        </label>
+        <select
+          id={selectId}
+          disabled={disabled}
+          value={font}
+          onChange={event => setFont(saveFont(locale, event.target.value))}
+          className="min-h-11 w-full min-w-0 max-w-full rounded-xl border border-border bg-bg ps-3 text-start text-sm text-text-main focus-visible:outline-2 focus-visible:outline-primary sm:w-64"
+        >
+          {fontOptions(locale).map(({ id, name, stack }) => (
+            <option key={id} value={id} style={{ fontFamily: stack }}>
+              {id === "default" ? defaultName : id === "system" ? systemName : name}
+            </option>
+          ))}
+        </select>
+      </div>
+      <p className="rounded-xl bg-primary/5 px-4 py-3 text-start text-base leading-relaxed text-text-main" lang={locale}>
+        {sample}
+      </p>
+    </div>
+  );
+}
 
 export default function LanguageSwitcher({ className = "", isOpen: controlledOpen, onClose, hideTrigger = false }) {
-  const [locale, setLocale] = useState("en");
+  const locale = useLocale();
   const [isPending, setIsPending] = useState(false);
   const [internalOpen, setInternalOpen] = useState(false);
   const modalRef = useRef(null);
-
-  const isControlled = typeof controlledOpen === "boolean";
-  const isOpen = isControlled ? controlledOpen : internalOpen;
-  const setIsOpen = (value, nextLocale = locale) => {
-    if (isControlled) {
-      if (!value && onClose) onClose(nextLocale);
-    } else {
-      setInternalOpen(value);
-    }
+  const titleId = useId();
+  const title = FONT_LABELS[locale][0];
+  const isOpen = controlledOpen ?? internalOpen;
+  const close = () => {
+    setInternalOpen(false);
+    onClose?.(locale);
   };
 
-  useDialogBehavior({ isOpen, onClose: () => setIsOpen(false), panelRef: modalRef });
-
-  useEffect(() => {
-    setLocale(getPreferredLocale());
-  }, []);
-
-  // Close modal when clicking outside
-  useEffect(() => {
-    function handleClickOutside(event) {
-      if (modalRef.current && !modalRef.current.contains(event.target)) {
-        setIsOpen(false);
-      }
-    }
-    if (isOpen) {
-      document.addEventListener("mousedown", handleClickOutside);
-      return () => document.removeEventListener("mousedown", handleClickOutside);
-    }
-  }, [isOpen]);
+  useDialogBehavior({ isOpen, onClose: close, panelRef: modalRef });
 
   const handleSetLocale = async (nextLocale) => {
     if (nextLocale === locale || isPending) return;
-
     setIsPending(true);
     try {
       await savePreferredLocale(nextLocale);
-
-      // Reload translations without full page reload
       await reloadTranslations();
-      setLocale(nextLocale);
-      setIsOpen(false, nextLocale);
+      // Keep the dialog open so the new language's font can be chosen immediately.
+      requestAnimationFrame(() => {
+        modalRef.current?.querySelector("[data-language-scroll]")?.scrollTo(0, 0);
+        modalRef.current?.querySelector("select")?.focus({ preventScroll: true });
+      });
     } catch (err) {
       console.error("Failed to set locale:", err);
     } finally {
@@ -104,83 +79,65 @@ export default function LanguageSwitcher({ className = "", isOpen: controlledOpe
 
   return (
     <div className={className}>
-      {/* Trigger button */}
       {!hideTrigger && (
         <button
           type="button"
-          onClick={() => setIsOpen(!isOpen)}
-          disabled={isPending}
+          onClick={() => setInternalOpen(true)}
+          data-i18n-skip="true"
           className="flex min-h-11 items-center gap-2 px-3 py-2 rounded-full text-text-muted hover:text-text-main hover:bg-white/45 dark:hover:bg-white/8 transition-colors"
-          title="Language"
-          aria-label="Change language"
+          title={title}
+          aria-label={title}
           aria-haspopup="dialog"
           aria-expanded={isOpen}
         >
-          <span className="material-symbols-outlined text-[20px]">language</span>
-          <span data-i18n-skip="true" lang={locale} className="text-sm font-medium">{getLocaleInfo(locale).name}</span>
-          <span className="text-lg">{getLocaleInfo(locale).flag}</span>
+          <span aria-hidden="true" className="material-symbols-outlined text-[20px]">language</span>
+          <bdi lang={locale} className="text-sm font-medium">{LOCALE_NAMES[locale]}</bdi>
+          <span aria-hidden="true" className="text-lg">{LOCALE_FLAGS[locale]}</span>
         </button>
       )}
 
-      {/* Portal modal - renders at document.body to avoid parent layout constraints */}
       {isOpen && createPortal(
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          {/* Overlay */}
-          <div
-            className="absolute inset-0 lg-scrim"
-            onClick={() => setIsOpen(false)}
-          />
-
-          {/* Modal content */}
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4">
+          <div className="absolute inset-0 lg-scrim" onClick={close} />
           <div
             ref={modalRef}
             role="dialog"
             aria-modal="true"
-            aria-label="Select Language"
+            aria-labelledby={titleId}
+            aria-busy={isPending}
             tabIndex={-1}
-            className="relative w-full lg-glass-strong rounded-[28px] lg-materialize max-w-2xl flex flex-col max-h-[80vh]"
+            className="relative flex max-h-[88dvh] w-full min-w-0 max-w-2xl flex-col overflow-hidden rounded-[24px] lg-glass-strong lg-materialize"
           >
-            {/* Modal header */}
-            <div className="flex items-center justify-between p-3 border-b border-border">
-              <h2 className="text-lg font-semibold text-text-main">Select Language</h2>
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-4 py-2 sm:ps-6">
+              <h2 id={titleId} data-i18n-skip="true" className="text-lg font-semibold text-text-main">{title}</h2>
               <button
                 type="button"
-                onClick={() => setIsOpen(false)}
-                className="p-2.5 rounded-full text-text-muted hover:bg-white/45 dark:hover:bg-white/8 transition-colors"
+                onClick={close}
+                className="flex size-11 shrink-0 items-center justify-center rounded-full text-text-muted hover:bg-black/5 dark:hover:bg-white/8"
                 aria-label="Close"
               >
-                <span className="material-symbols-outlined text-[20px]">close</span>
+                <span aria-hidden="true" className="material-symbols-outlined text-[20px]">close</span>
               </button>
             </div>
-
-            {/* Modal body - fixed grid columns, equal sizing */}
-            <div className="p-6 overflow-y-auto flex-1">
-              <div data-i18n-skip="true" className="grid grid-cols-[repeat(auto-fill,minmax(100px,1fr))] gap-2">
-                {LOCALES.map((item) => {
+            <div data-language-scroll className="min-h-0 overflow-y-auto overscroll-contain">
+              <FontPicker key={locale} locale={locale} disabled={isPending} />
+              <div data-i18n-skip="true" className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8.5rem),1fr))] gap-2 p-4 sm:grid-cols-3 sm:px-6">
+                {[locale, ...LOCALES.filter(item => item !== locale)].map(item => {
                   const active = locale === item;
-                  const info = getLocaleInfo(item);
                   return (
                     <button
                       key={item}
-                      lang={item}
-                      dir="auto"
                       type="button"
                       aria-pressed={active}
                       onClick={() => handleSetLocale(item)}
-                      disabled={isPending}
-                      className={`flex flex-col items-center justify-start gap-1 px-2 py-3 rounded-lg text-xs font-medium transition-colors w-full ${
-                        active
-                          ? "bg-primary/15 text-primary ring-2 ring-primary"
-                          : "text-text-main hover:bg-black/5 dark:hover:bg-white/5"
-                      } ${isPending ? "opacity-70 cursor-wait" : ""}`}
-                      title={info.name}
+                      aria-disabled={isPending}
+                      className={"flex min-h-12 min-w-0 items-center gap-2 rounded-xl px-2 py-2 text-start text-sm transition-colors focus-visible:outline-2 focus-visible:outline-primary sm:px-3 " +
+                        (active ? "bg-primary/10 font-semibold text-primary ring-1 ring-inset ring-primary" :
+                          "text-text-main hover:bg-black/5 dark:hover:bg-white/5")}
                     >
-                      <span className="text-2xl">{info.flag}</span>
-                      {/* Fixed 2-line height so all cards are uniform */}
-                      <span className="text-center leading-tight line-clamp-2 h-8 flex items-center">{info.name}</span>
-                      {active && (
-                        <span className="material-symbols-outlined text-sm">check</span>
-                      )}
+                      <span dir="ltr" aria-hidden="true" className="inline-flex h-7 min-w-8 shrink-0 items-center justify-center rounded-lg border border-border bg-bg px-1 text-[11px] font-semibold uppercase text-text-muted">{item}</span>
+                      <bdi lang={item} className="min-w-0 [overflow-wrap:anywhere]">{LOCALE_NAMES[item]}</bdi>
+                      {active && <span aria-hidden="true" className="material-symbols-outlined ms-auto text-lg">check</span>}
                     </button>
                   );
                 })}

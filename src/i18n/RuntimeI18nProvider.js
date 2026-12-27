@@ -1,17 +1,12 @@
 "use client";
 
-import { useEffect, useReducer, useRef } from "react";
+import { useEffect, useLayoutEffect, useReducer, useRef } from "react";
 import { usePathname } from "next/navigation";
 import { getCurrentLocale, initRuntimeI18n, onLocaleChange, reloadTranslations } from "./runtime";
 import { getPreferredLocale } from "./preference";
-import "./persian.css";
-
-function syncDocumentLocale(locale) {
-  const root = document.documentElement;
-  if (locale === "fa") root.dir = "rtl";
-  else if (root.lang === "fa") root.removeAttribute("dir");
-  root.lang = locale;
-}
+import { applyTypography } from "./fonts";
+import "./fonts.css";
+import "./typography.css";
 
 export function RuntimeI18nProvider({ children }) {
   const pathname = usePathname();
@@ -20,14 +15,17 @@ export function RuntimeI18nProvider({ children }) {
   // translate() calls inside components pick up the loaded dictionary.
   const [, rerender] = useReducer((n) => n + 1, 0);
 
+  useLayoutEffect(() => {
+    applyTypography(getPreferredLocale());
+  }, []);
+
   useEffect(() => {
     let active = true;
     initRuntimeI18n().then(() => {
       if (active) rerender();
     }).catch(() => {});
-    syncDocumentLocale(getPreferredLocale());
     const unsubscribe = onLocaleChange(() => {
-      syncDocumentLocale(getCurrentLocale());
+      applyTypography(getCurrentLocale());
       if (active) rerender();
     });
     return () => {

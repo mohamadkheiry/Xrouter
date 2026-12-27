@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getPreferredLocale, savePreferredLocale } from "../../src/i18n/preference.js";
+import { LOCALE_COOKIE } from "../../src/i18n/config.js";
 import { getCurrentLocale, initRuntimeI18n, translate } from "../../src/i18n/runtime.js";
 
 describe("dashboard locale preference", () => {
@@ -39,34 +40,34 @@ describe("dashboard locale preference", () => {
   });
 
   it("prefers the last saved language when an older cookie remains", async () => {
-    document.cookie = "locale=en";
+    document.cookie = `${LOCALE_COOKIE}=en`;
     fetch.mockResolvedValueOnce(Response.json({ success: true, locale: "zh-CN" }));
     await savePreferredLocale("zh-CN");
     expect(getPreferredLocale()).toBe("zh-CN");
   });
 
   it("keeps the existing cookie preference when no browser preference is saved", () => {
-    document.cookie = "other=1; locale=zh-TW";
+    document.cookie = `other=1; ${LOCALE_COOKIE}=zh-TW`;
     expect(getPreferredLocale()).toBe("zh-TW");
   });
 
   it("uses the cookie when localStorage is blocked", async () => {
     Object.defineProperty(window, "localStorage", { get: () => { throw new Error("Storage is blocked"); } });
-    document.cookie = "locale=ko";
+    document.cookie = `${LOCALE_COOKIE}=ko`;
     fetch.mockResolvedValueOnce(Response.json({ success: true, locale: "ko" }));
     await expect(savePreferredLocale("ko")).resolves.toBeUndefined();
     expect(getPreferredLocale()).toBe("ko");
   });
 
   it("does not save a rejected language change", async () => {
-    document.cookie = "locale=ko";
+    document.cookie = `${LOCALE_COOKIE}=ko`;
     fetch.mockResolvedValueOnce(new Response(null, { status: 500 }));
     await expect(savePreferredLocale("zh-CN")).rejects.toThrow("Locale update failed (500)");
     expect(getPreferredLocale()).toBe("ko");
   });
 
   it("defaults to English when the cookie is malformed", () => {
-    document.cookie = "locale=%ZZ";
+    document.cookie = `${LOCALE_COOKIE}=%ZZ`;
     expect(getPreferredLocale()).toBe("en");
   });
 });

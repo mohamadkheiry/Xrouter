@@ -1,0 +1,38 @@
+/* Keep the existing defaults until a per-language choice is made. */
+html body, html body .font-sans {
+  font-family: var(--xr-font, var(--font-sans, system-ui, sans-serif));
+}
+
+html:lang(fa) body {
+  --font-sans: "IRANSans", "IRANSansX", "IRANSansXFaNum", "IRANSansWeb",
+    var(--font-inter, "Inter"), Tahoma, "Segoe UI", sans-serif;
+}
+
+html[dir="rtl"] body, html:is(:lang(km), :lang(bn), :lang(hi), :lang(th)) body {
+  line-height: 1.65;
+}
+
+html[dir="rtl"] :is(h1, h2, h3, .tracking-wide, .tracking-wider, .tracking-widest) {
+  letter-spacing: normal;
+}
+
+/* Preserve the order of paths, credentials and code inside RTL prose. */
+html[dir="rtl"] :is(code, pre, kbd, samp, .font-mono, input[type="url"], input[type="email"],
+  input[type="number"], input[type="password"], input[readonly]) {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+html[dir="rtl"] input::placeholder {
+  unicode-bidi: plaintext;
+}
+
+/* Switch thumbs use physical translateX offsets. */
+html[dir="rtl"] button[role="switch"] {
+  direction: ltr;
+}
+
+html[dir="rtl"] .lg-toast-region {
+  right: auto;
+  left: max(1rem, env(safe-area-inset-left));
+}
