@@ -38,10 +38,18 @@ export function isStaleSocketError(error) {
 // Always fetch through the package's own undici instance so fetch and the
 // Agents below come from the same copy — dispatcher options are only guaranteed
 // to match within one undici version.
-let undiciFetch = null;
+let undici = null;
 async function rawFetch(url, options) {
-  undiciFetch ??= (await import("undici")).fetch;
-  return undiciFetch(url, options);
+  undici ??= await import("undici");
+  const body = options?.body;
+  // Node's built-in FormData and the package's FormData have distinct brands.
+  // Let the same undici copy encode the fields and generate the boundary.
+  if (typeof FormData !== "undefined" && body instanceof FormData && !(body instanceof undici.FormData)) {
+    const form = new undici.FormData();
+    for (const [name, value] of body) form.append(name, value);
+    return undici.fetch(url, { ...options, body: form });
+  }
+  return undici.fetch(url, options);
 }
 
 // ─── TLS fingerprinting via got-scraping (browser-like JA3) ───────────────
