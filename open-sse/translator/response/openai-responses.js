@@ -11,6 +11,8 @@ import { RESPONSES_NAMESPACES, RESPONSES_TOOL } from "../schema/blocks.js";
 import { reasoningDelta, extractReasoningText } from "../concerns/reasoning.js";
 import { ROLE, OPENAI_BLOCK, RESPONSES_ITEM, OPENAI_FINISH, MODEL_FALLBACK } from "../schema/index.js";
 
+const RESPONSE_STATUS = { IN_PROGRESS: "in_progress", COMPLETED: "completed" };
+
 /**
  * Translate OpenAI chunk to Responses API events
  * @returns {Array} Array of events with { event, data } structure
@@ -85,7 +87,7 @@ export function openaiToOpenAIResponsesResponse(chunk, state) {
         id: state.responseId,
         object: "response",
         created_at: state.created,
-        status: "in_progress",
+        status: RESPONSE_STATUS.IN_PROGRESS,
         background: false,
         error: null,
         output: []
@@ -98,7 +100,7 @@ export function openaiToOpenAIResponsesResponse(chunk, state) {
         id: state.responseId,
         object: "response",
         created_at: state.created,
-        status: "in_progress"
+        status: RESPONSE_STATUS.IN_PROGRESS
       }
     });
   }
@@ -185,7 +187,7 @@ function startReasoning(state, emit, idx) {
     emit("response.output_item.added", {
       type: "response.output_item.added",
       output_index: idx,
-      item: { id: state.reasoningId, type: RESPONSES_ITEM.REASONING, summary: [] }
+      item: { id: state.reasoningId, type: RESPONSES_ITEM.REASONING, status: RESPONSE_STATUS.IN_PROGRESS, summary: [] }
     });
 
     emit("response.reasoning_summary_part.added", {
@@ -234,6 +236,7 @@ function closeReasoning(state, emit) {
     const item = {
       id: state.reasoningId,
       type: RESPONSES_ITEM.REASONING,
+      status: RESPONSE_STATUS.COMPLETED,
       summary: [{ type: RESPONSES_ITEM.SUMMARY_TEXT, text: state.reasoningBuf }]
     };
 
@@ -255,7 +258,7 @@ function emitTextContent(state, emit, idx, content) {
     emit("response.output_item.added", {
       type: "response.output_item.added",
       output_index: idx,
-      item: { id: msgId, type: RESPONSES_ITEM.MESSAGE, content: [], role: ROLE.ASSISTANT }
+      item: { id: msgId, type: RESPONSES_ITEM.MESSAGE, status: RESPONSE_STATUS.IN_PROGRESS, content: [], role: ROLE.ASSISTANT }
     });
   }
 
@@ -310,6 +313,7 @@ function closeMessage(state, emit, idx) {
     const item = {
       id: msgId,
       type: RESPONSES_ITEM.MESSAGE,
+      status: RESPONSE_STATUS.COMPLETED,
       content: [{ type: RESPONSES_ITEM.OUTPUT_TEXT, annotations: [], logprobs: [], text: fullText }],
       role: ROLE.ASSISTANT
     };
@@ -335,11 +339,12 @@ function extractCustomToolInput(value) {
   }
 }
 
-function responsesToolCall(callId, name, args, customToolNames, toolNameMap) {
+function responsesToolCall(callId, name, args, customToolNames, toolNameMap, status = RESPONSE_STATUS.COMPLETED) {
   const identity = toolNameMap?.get(RESPONSES_NAMESPACES)?.get(name);
   const custom = identity ? identity.type === RESPONSES_TOOL.CUSTOM : customToolNames?.has(name);
   return {
     type: custom ? RESPONSES_ITEM.CUSTOM_TOOL_CALL : RESPONSES_ITEM.FUNCTION_CALL,
+    status,
     id: `${custom ? "ctc" : "fc"}_${callId}`,
     call_id: callId,
     name: identity?.name ?? name,
@@ -364,7 +369,7 @@ function startToolCall(state, emit, idx) {
   const callId = state.funcCallIds[idx];
   const name = state.funcNames[idx];
   if (state.funcItemAdded[idx] || !callId || !name) return;
-  const item = responsesToolCall(callId, name, "", state.customToolNames, state.toolNameMap);
+  const item = responsesToolCall(callId, name, "", state.customToolNames, state.toolNameMap, RESPONSE_STATUS.IN_PROGRESS);
   state.funcItemAdded[idx] = item.type;
   emit("response.output_item.added", {
     type: "response.output_item.added", output_index: Number(idx), item,
@@ -489,7 +494,7 @@ function sendCompleted(state, emit) {
         id: state.responseId,
         object: "response",
         created_at: state.created,
-        status: "completed",
+        status: RESPONSE_STATUS.COMPLETED,
         background: false,
         error: null,
         output: collectCompletedOutputItems(state),
