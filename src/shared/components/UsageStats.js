@@ -2,14 +2,7 @@
 
 import { memo, useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
-import { FREE_PROVIDERS, AI_PROVIDERS } from "@/shared/constants/providers";
-
-// Keep providers without serviceKinds (default LLM) or with "llm" in serviceKinds
-function isLLMProvider(id) {
-  const p = AI_PROVIDERS[id];
-  if (!p?.serviceKinds) return true;
-  return p.serviceKinds.includes("llm");
-}
+import { connectedProviders, watchProviderActivity } from "@/shared/utils/providerActivity";
 import Badge from "./Badge";
 import Card from "./Card";
 import { Skeleton } from "./Loading";
@@ -26,7 +19,7 @@ const TOPOLOGY_SKELETON_NODES = [
 
 function TopologySkeleton() {
   return (
-    <div className="relative h-[320px] w-full min-w-0 overflow-hidden rounded-[14px] lg-surface lg-pane-flow sm:h-[480px]">
+    <div className="relative h-[400px] w-full min-w-0 overflow-hidden rounded-[14px] lg-surface lg-pane-flow sm:h-[480px]">
       <Skeleton className="absolute left-1/2 top-1/2 h-14 w-32 -translate-x-1/2 -translate-y-1/2 rounded-[16px]" />
       {TOPOLOGY_SKELETON_NODES.map((pos, i) => (
         <Skeleton
@@ -299,8 +292,6 @@ const ENDPOINT_COLUMNS = [
   { field: "lastUsed", label: "Last", align: "right" },
 ];
 
-const MIN_ACTIVITY_FLASH_MS = 120;
-
 const TABLE_OPTIONS = [
   { value: "model", label: "Usage by Model" },
   { value: "account", label: "Usage by Account" },
@@ -326,7 +317,7 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
 
   const [periodStats, setPeriodStats] = useState(null);
   const [liveStats, setLiveStats] = useState(null);
-  const [activeProviders, setActiveProviders] = useState([]);
+  const [activity, setActivity] = useState();
   // Keep period data stable so live pending/recent updates do not recompute tables and charts.
   const stats = periodStats;
   const [loading, setLoading] = useState(true);
@@ -339,37 +330,30 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
   const period = periodProp ?? periodLocal;
   const setPeriod = setPeriodProp ?? setPeriodLocal;
 
-  // Fetch connected providers once, deduplicate by provider type
-  // Always include noAuth free providers (e.g. opencode) regardless of connections
+  // Refresh when returning from another tab. A missing node catalog must not
+  // hide live requests or discard the regular provider connections.
   useEffect(() => {
-    Promise.all([
-      fetch("/api/providers").then((r) => r.ok ? r.json() : null),
-      fetch("/api/provider-nodes").then((r) => r.ok ? r.json() : null),
-    ])
-      .then(([d, nodesData]) => {
-        // Build node name lookup for custom providers
-        const nodeNameMap = {};
-        for (const node of (nodesData?.nodes || [])) {
-          nodeNameMap[node.id] = node.name;
-        }
-        const seen = new Set();
-        const unique = (d?.connections || []).filter((c) => {
-          if (c.isActive === false) return false;
-          if (!isLLMProvider(c.provider)) return false;
-          if (AI_PROVIDERS[c.provider]?.hidden) return false;
-          if (seen.has(c.provider)) return false;
-          seen.add(c.provider);
-          return true;
-        }).map((c) => ({
-          ...c,
-          nodeName: nodeNameMap[c.provider] || null,
-        }));
-        const noAuthProviders = Object.values(FREE_PROVIDERS)
-          .filter((p) => p.noAuth && !p.hidden && !seen.has(p.id) && isLLMProvider(p.id))
-          .map((p) => ({ provider: p.id, name: p.name }));
-        setProviders([...unique, ...noAuthProviders]);
-      })
-      .catch(() => {});
+    let current;
+    let connections = [];
+    let nodes = [];
+    const refresh = async () => {
+      current?.abort();
+      const request = new AbortController();
+      current = request;
+      const read = path => fetch(path, { signal: request.signal })
+        .then(response => response.ok ? response.json() : null).catch(() => null);
+      const [catalog, custom] = await Promise.all([read("/api/providers"), read("/api/provider-nodes")]);
+      if (request.signal.aborted) return;
+      if (Array.isArray(catalog?.connections)) connections = catalog.connections;
+      if (Array.isArray(custom?.nodes)) nodes = custom.nodes;
+      setProviders(connectedProviders(connections, nodes));
+    };
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => {
+      current?.abort();
+      window.removeEventListener("focus", refresh);
+    };
   }, []);
 
   // Fetch filtered stats via REST when period changes
@@ -399,13 +383,11 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
   // Keep live activity independent of slower period requests.
   useEffect(() => {
     const es = new EventSource("/api/usage/stream");
-    const visibleUntil = new Map();
-    let timer;
+    const stopActivity = watchProviderActivity(es, setActivity);
     let frameId = 0;
     let queued = null;
     let lastPendingKey = null;
     let lastRecentKey = null;
-    let lastErrorProvider = null;
 
     const applyLive = () => {
       frameId = 0;
@@ -415,7 +397,6 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
 
       const pendingKey = JSON.stringify(data.pending ?? {});
       const recentKey = JSON.stringify(data.recentRequests ?? []);
-      const errorProvider = data.errorProvider ?? "";
       const patch = {};
       if (pendingKey !== lastPendingKey) {
         lastPendingKey = pendingKey;
@@ -425,41 +406,9 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
         lastRecentKey = recentKey;
         patch.recentRequests = data.recentRequests;
       }
-      if (errorProvider !== lastErrorProvider) {
-        lastErrorProvider = errorProvider;
-        patch.errorProvider = errorProvider;
-      }
       if (Object.keys(patch).length === 0) return;
       setLiveStats((prev) => ({ ...(prev || {}), ...patch }));
     };
-
-    // Let a start and stop delivered in the same paint produce one short flash.
-    const showActivity = (active) => {
-      clearTimeout(timer);
-      const now = performance.now();
-      let next = Infinity;
-      for (const id of active) {
-        if (!visibleUntil.has(id)) visibleUntil.set(id, now + MIN_ACTIVITY_FLASH_MS);
-      }
-      for (const [id, until] of visibleUntil) {
-        if (active.has(id)) continue;
-        if (until <= now) visibleUntil.delete(id);
-        else next = Math.min(next, until);
-      }
-      setActiveProviders([...visibleUntil.keys()]);
-      if (next < Infinity) timer = setTimeout(() => showActivity(active), next - now);
-    };
-
-    es.addEventListener("activity", (event) => {
-      try {
-        const providers = JSON.parse(event.data);
-        if (Array.isArray(providers) && providers.every((id) => typeof id === "string")) {
-          showActivity(new Set(providers));
-        }
-      } catch (err) {
-        console.error("[SSE CLIENT] Invalid activity:", err);
-      }
-    });
 
     es.onmessage = (e) => {
       try {
@@ -471,21 +420,17 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
     };
 
     es.onerror = () => {
-      clearTimeout(timer);
       if (frameId) {
         cancelAnimationFrame(frameId);
         frameId = 0;
       }
       queued = null;
-      visibleUntil.clear();
-      setActiveProviders([]);
-      lastPendingKey = "{}";
-      lastErrorProvider = "";
-      setLiveStats((prev) => ({ ...(prev || {}), pending: {}, errorProvider: "" }));
+      lastPendingKey = null;
+      setLiveStats((prev) => ({ ...(prev || {}), pending: { byAccount: {}, byModel: {} } }));
     };
 
     return () => {
-      clearTimeout(timer);
+      stopActivity();
       if (frameId) cancelAnimationFrame(frameId);
       es.close();
     };
@@ -624,8 +569,7 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
     <div className="grid min-w-0 grid-cols-1 items-stretch gap-2 lg:grid-cols-[minmax(0,2fr)_minmax(280px,1fr)]">
       <MemoProviderTopology
         providers={providers}
-        activeProviders={activeProviders}
-        errorProvider={liveStats?.errorProvider ?? periodStats?.errorProvider ?? ""}
+        activity={activity}
       />
       <RecentRequests requests={liveStats?.recentRequests ?? periodStats?.recentRequests ?? []} />
     </div>

@@ -1,3 +1,4 @@
+import { runProviderAttempt } from "../services/providerAttempt.js";
 import {
   getProviderCredentials,
   markAccountUnavailable,
@@ -138,13 +139,13 @@ async function handleSingleProviderSearch(body, providerInput, request, apiKey, 
   // No-auth providers (e.g. searxng) bypass credential lookup
   if (resolvedProvider.noAuth) {
     log.info("AUTH", `\x1b[32m${providerId} no-auth mode\x1b[0m`);
-    const result = await handleSearchCore({
+    const result = await runProviderAttempt(handleSearchCore, {
       body: coreBody,
       provider: resolvedProvider,
       providerConfig,
       credentials: null,
       log
-    });
+    }, { provider: providerId, model: "websearch" });
     if (result.success) return result.response;
     return result.response;
   }
@@ -201,7 +202,7 @@ async function handleSingleProviderSearch(body, providerInput, request, apiKey, 
 
     const refreshedCredentials = await checkAndRefreshToken(providerId, credentials);
 
-    const result = await handleSearchCore({
+    const result = await runProviderAttempt(handleSearchCore, {
       body: coreBody,
       provider: resolvedProvider,
       providerConfig,
@@ -218,7 +219,7 @@ async function handleSingleProviderSearch(body, providerInput, request, apiKey, 
       onRequestSuccess: async () => {
         await clearAccountError(credentials.connectionId, credentials);
       }
-    });
+    }, { provider: providerId, model: "websearch" });
 
     if (result.success) return result.response;
 

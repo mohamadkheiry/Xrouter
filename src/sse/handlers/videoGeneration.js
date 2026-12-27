@@ -1,3 +1,4 @@
+import { runProviderAttempt } from "../services/providerAttempt.js";
 import {
   getProviderCredentials,
   markAccountUnavailable,
@@ -139,7 +140,7 @@ export async function handleVideoCreate(request, action) {
 
   // noAuth providers — executor-driven generation, no credential needed
   if (NO_AUTH_VIDEO_PROVIDERS.has(provider)) {
-    const result = await handleVideoProxyCore({
+    const result = await runProviderAttempt(handleVideoProxyCore, {
       provider,
       action,
       rawBody: forwardBody,
@@ -148,7 +149,7 @@ export async function handleVideoCreate(request, action) {
       credentials: null,
       signal: request.signal,
       log,
-    });
+    }, { provider, model: model || "video" });
     if (result.success) return result.response;
     return errorResponse(result.status || HTTP_STATUS.BAD_GATEWAY, result.error || "Video generation failed");
   }
@@ -174,7 +175,7 @@ export async function handleVideoCreate(request, action) {
 
     const refreshedCredentials = await checkAndRefreshToken(provider, credentials);
 
-    const result = await handleVideoProxyCore({
+    const result = await runProviderAttempt(handleVideoProxyCore, {
       provider,
       action,
       rawBody: forwardBody,
@@ -193,7 +194,7 @@ export async function handleVideoCreate(request, action) {
           testStatus: "active",
         });
       },
-    });
+    }, { provider, model: model || "video" });
 
     if (result.success) {
       await clearAccountError(credentials.connectionId, credentials, model);
@@ -238,7 +239,7 @@ export async function handleVideoGet(request, requestId) {
 
   const refreshedCredentials = await checkAndRefreshToken(provider, credentials);
 
-  const result = await handleVideoProxyCore({
+  const result = await runProviderAttempt(handleVideoProxyCore, {
     provider,
     requestId,
     credentials: refreshedCredentials,
@@ -252,7 +253,7 @@ export async function handleVideoGet(request, requestId) {
         testStatus: "active",
       });
     },
-  });
+  }, { provider, model: "video-status" });
 
   if (result.success) {
     await clearAccountError(credentials.connectionId, credentials, null);

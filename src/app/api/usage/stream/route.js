@@ -1,4 +1,4 @@
-import { getUsageStats, statsEmitter, getActiveRequests, getActiveProviders } from "@/lib/db/index.js";
+import { getUsageStats, statsEmitter, getActiveRequests, getProviderActivity } from "@/lib/db/index.js";
 
 export const dynamic = "force-dynamic";
 
@@ -36,7 +36,13 @@ export async function GET(request) {
       state.sendActivity = () => {
         if (state.closed) return;
         try {
-          controller.enqueue(encoder.encode(`event: activity\ndata: ${JSON.stringify(getActiveProviders())}\n\n`));
+          // Keep the original ID list for older dashboards. The new frame also
+          // covers accountless calls, parallel requests and simultaneous errors.
+          const activity = getProviderActivity();
+          controller.enqueue(encoder.encode(
+            `event: activity\ndata: ${JSON.stringify(Object.keys(activity.counts))}\n\n` +
+            `event: provider-activity\ndata: ${JSON.stringify(activity)}\n\n`
+          ));
         } catch (error) {
           fail(error);
         }
@@ -87,7 +93,7 @@ export async function GET(request) {
       state.keepalive = setInterval(() => {
         if (state.closed) { clearInterval(state.keepalive); return; }
         try {
-          controller.enqueue(encoder.encode(": ping\n\n"));
+          state.sendActivity();
         } catch (error) {
           fail(error);
         }
@@ -100,7 +106,8 @@ export async function GET(request) {
   return new Response(stream, {
     headers: {
       "Content-Type": "text/event-stream",
-      "Cache-Control": "no-cache",
+      "Cache-Control": "no-cache, no-transform",
+      "X-Accel-Buffering": "no",
       Connection: "keep-alive",
     },
   });

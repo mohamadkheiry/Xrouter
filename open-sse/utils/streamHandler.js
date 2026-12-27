@@ -71,7 +71,7 @@ export function createStreamController({ onDisconnect, onError, onFinish, onActi
     handleError: (error) => {
       if (disconnected) return;
       disconnected = true;
-      onFinish?.();
+      onFinish?.(error.name !== "AbortError");
 
       if (abortTimeout) {
         clearTimeout(abortTimeout);
