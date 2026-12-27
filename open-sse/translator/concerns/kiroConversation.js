@@ -60,21 +60,35 @@ function uniqueName(rawName, index, usedNames) {
   return candidate;
 }
 
-function cleanSchemaValue(value) {
-  if (Array.isArray(value)) return value.map(cleanSchemaValue);
-  if (!value || typeof value !== "object") return value;
+const SCHEMA_MAP_KEYS = new Set([
+  "properties", "patternProperties", "$defs", "definitions", "dependentSchemas", "dependencies",
+]);
+const SUBSCHEMA_KEYS = new Set([
+  "items", "prefixItems", "additionalItems", "contains", "propertyNames", "contentSchema",
+  "unevaluatedItems", "unevaluatedProperties", "allOf", "anyOf", "oneOf", "not", "if", "then", "else",
+]);
 
-  const cleaned = {};
-  for (const [key, child] of Object.entries(value)) {
-    if (key === "additionalProperties") continue;
-    if (key === "required" && Array.isArray(child) && child.length === 0) continue;
-    cleaned[key] = cleanSchemaValue(child);
+// Visit only schema positions in the cloned input. Names and literal data can
+// contain the same keys as the schema keywords Kiro rejects.
+function cleanSchemaNode(schema) {
+  if (!schema || typeof schema !== "object" || Array.isArray(schema)) return;
+  delete schema.additionalProperties;
+  if (Array.isArray(schema.required) && schema.required.length === 0) delete schema.required;
+
+  for (const [key, child] of Object.entries(schema)) {
+    if (!child || typeof child !== "object") continue;
+    if (SCHEMA_MAP_KEYS.has(key)) {
+      Object.values(child).forEach(cleanSchemaNode);
+    } else if (SUBSCHEMA_KEYS.has(key)) {
+      if (Array.isArray(child)) child.forEach(cleanSchemaNode);
+      else cleanSchemaNode(child);
+    }
   }
-  return cleaned;
 }
 
 function normalizeRootSchema(schema) {
-  const cleaned = cleanSchemaValue(schema && typeof schema === "object" ? clone(schema) : {});
+  const cleaned = schema && typeof schema === "object" ? clone(schema) : {};
+  cleanSchemaNode(cleaned);
   cleaned.type = "object";
   if (!cleaned.properties || typeof cleaned.properties !== "object" || Array.isArray(cleaned.properties)) {
     cleaned.properties = {};
