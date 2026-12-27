@@ -94,8 +94,21 @@ function makeRequest(method, path, body = null) {
       options.headers["Content-Length"] = Buffer.byteLength(bodyString);
     }
 
+    const onNetworkError = (err) => {
+      resolve({
+        success: false,
+        error: `Network error: ${err.message}`,
+      });
+    };
+
     const req = httpModule.request(options, (res) => {
       let data = "";
+
+      // Once headers arrive, a disconnect can terminate only the response stream.
+      res.on("error", onNetworkError);
+      res.on("close", () => {
+        if (!res.complete) onNetworkError(new Error("Response closed prematurely"));
+      });
 
       res.on("data", (chunk) => {
         data += chunk;
@@ -128,12 +141,7 @@ function makeRequest(method, path, body = null) {
       });
     });
 
-    req.on("error", (err) => {
-      resolve({
-        success: false,
-        error: `Network error: ${err.message}`,
-      });
-    });
+    req.on("error", onNetworkError);
 
     req.on("timeout", () => {
       req.destroy();
