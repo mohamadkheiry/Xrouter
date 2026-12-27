@@ -169,39 +169,44 @@ describe("Live transport dispatch via caller marker", () => {
     expect(result.success).toBe(true);
     await expect(result.response.json()).resolves.toEqual({ text: "hello world" });
     expect(fetchCalls).toHaveLength(0);
+  });
 
-    // Registry-marker dispatch: the live entry's transport field alone — no
-    // caller transport param — routes to the WS path; id derived from the
-    // registry, never a literal.
-    const regId = "gemini-3.5-transcribe-live";
-    expect(PROVIDER_MODELS.gemini).toContainEqual(expect.objectContaining({
-      id: regId, kind: "stt", transport: "gemini-live",
-    }));
-    FakeWS.instances.length = 0;
-    stubWs();
-    const regFetchCalls = stubFetch();
-    const regPending = handleSttCore({
-      provider: "gemini",
-      model: regId,
-      formData: mkFormData(),
-      credentials: CRED,
-      sttConfig: STTCFG,
+  it.each(["gemini-3.5-transcribe-live", "gemini-transcribe-live-1"])(
+    "T3: registry routes %s to a text-only session without system instructions",
+    async (regId) => {
+      expect(PROVIDER_MODELS.gemini).toContainEqual(expect.objectContaining({
+        id: regId, kind: "stt", transport: "gemini-live",
+      }));
+      const { pending, ws, fetchCalls } = await liveSession({
+        model: regId,
+        transport: null, // let the registry choose the transport
+        formData: mkFormData({ system_instruction: "Ignored for transcription-only sessions" }),
+      });
+      serverScript(ws, ["reg ", "live"]);
+      expect(ws.sent[0]).toEqual({
+        setup: {
+          model: `models/${regId}`,
+          generationConfig: { responseModalities: ["TEXT"] },
+          inputAudioTranscription: {},
+        },
+      });
+      const result = await pending;
+      expect(result.success).toBe(true);
+      await expect(result.response.json()).resolves.toEqual({ text: "reg live" });
+      expect(fetchCalls).toHaveLength(0);
+    },
+  );
+
+  it("keeps audio and system instructions for the native audio Live model", async () => {
+    const { pending, ws } = await liveSession({
+      model: "gemini-2.5-flash-native-audio-preview-09-17",
+      transport: null,
+      formData: mkFormData({ system_instruction: "Use punctuation." }),
     });
-    await vi.waitFor(() => expect(FakeWS.instances.length).toBe(1));
-    const regWs = FakeWS.instances[0];
-    await vi.waitFor(() => expect(regWs.sent.length).toBeGreaterThanOrEqual(1));
-    expect(regWs.sent[0]).toEqual({
-      setup: {
-        model: `models/${regId}`,
-        generationConfig: { responseModalities: ["TEXT"] },
-        inputAudioTranscription: {},
-      },
-    });
-    serverScript(regWs, ["reg ", "live"]);
-    const regResult = await regPending;
-    expect(regResult.success).toBe(true);
-    await expect(regResult.response.json()).resolves.toEqual({ text: "reg live" });
-    expect(regFetchCalls).toHaveLength(0);
+    serverScript(ws, ["done"]);
+    expect(ws.sent[0].setup.generationConfig.responseModalities).toEqual(["AUDIO"]);
+    expect(ws.sent[0].setup.systemInstruction).toEqual({ parts: [{ text: "Use punctuation." }] });
+    expect((await pending).success).toBe(true);
   });
 
   it("T4: setup frame first (carries model id); audio only in realtimeInput at index >=1; WS URL is the bidi endpoint", async () => {
