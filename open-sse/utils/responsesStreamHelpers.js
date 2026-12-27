@@ -1,12 +1,15 @@
 // Helpers for OpenAI Responses API streaming termination + event framing
 import { FORMATS } from "../translator/formats.js";
+import { RESPONSES_STATUS } from "../translator/schema/finishReasons.js";
+import { RESPONSES_EVENT } from "../translator/schema/streamEvents.js";
 import { formatSSE } from "./streamHelpers.js";
 
 // Responses API events that signal the stream has reached a terminal state
 const OPENAI_RESPONSES_TERMINAL_EVENTS = new Set([
-  "response.completed",
+  RESPONSES_EVENT.COMPLETED,
+  RESPONSES_EVENT.INCOMPLETE,
   "response.done",
-  "response.failed",
+  RESPONSES_EVENT.FAILED,
   "error"
 ]);
 
@@ -20,7 +23,7 @@ export function isOpenAIResponsesTerminalEvent(eventName, chunk) {
   const type = getOpenAIResponsesEventName(eventName, chunk);
   if (OPENAI_RESPONSES_TERMINAL_EVENTS.has(type)) return true;
   const status = chunk?.response?.status;
-  return status === "completed" || status === "failed";
+  return status === RESPONSES_STATUS.COMPLETED || status === RESPONSES_STATUS.INCOMPLETE || status === RESPONSES_STATUS.FAILED;
 }
 
 // Several providers signal an error inside a successful HTTP response.

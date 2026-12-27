@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { FORMATS } from "../../open-sse/translator/formats.js";
+import { isOpenAIResponsesTerminalEvent } from "../../open-sse/utils/responsesStreamHelpers.js";
 import { createSSETransformStreamWithLogger } from "../../open-sse/utils/stream.js";
 
 async function runTransform(input) {
@@ -38,6 +39,28 @@ async function runTransform(input) {
 }
 
 describe("OpenAI Responses streaming termination", () => {
+  it.each(["", "data: [DONE]\n\n"])("keeps response.incomplete as the only outcome with trailer %j", async (trailer) => {
+    const response = {
+      id: "resp_partial",
+      status: "incomplete",
+      incomplete_details: { reason: "max_output_tokens" },
+    };
+    const frame = JSON.stringify({ type: "response.incomplete", response });
+    const output = await runTransform("event: response.incomplete\ndata: " + frame + "\n\n" + trailer);
+
+    expect(output.match(/^event: .+$/gm)).toEqual(["event: response.incomplete"]);
+    expect(output).toContain('"reason":"max_output_tokens"');
+    expect(output).not.toContain("stream_disconnected");
+    expect(output.match(/data: \[DONE\]/g)).toHaveLength(1);
+  });
+
+  it("recognizes incomplete by event name, payload type or response status alone", () => {
+    expect(isOpenAIResponsesTerminalEvent("response.incomplete", {})).toBe(true);
+    expect(isOpenAIResponsesTerminalEvent(null, { type: "response.incomplete" })).toBe(true);
+    expect(isOpenAIResponsesTerminalEvent(null, { response: { status: "incomplete" } })).toBe(true);
+    expect(isOpenAIResponsesTerminalEvent(null, { response: { status: "in_progress" } })).toBe(false);
+  });
+
   it("emits a response.failed event when a Responses stream closes before a terminal event", async () => {
     const output = await runTransform([
       `event: response.created`,
