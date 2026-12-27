@@ -27,6 +27,26 @@ describe("provider activity on HTTP 200 failures", () => {
     expect(onTerminal).toHaveBeenCalledExactlyOnceWith(true);
   });
 
+  it.each([
+    ["error", true],
+    ["response.failed", true],
+    ["message", false],
+    ["error\n", false], // An empty event must not affect the following message.
+  ])("preserves a passthrough %s frame and reads its event across chunks", async (event, failed) => {
+    const onTerminal = vi.fn();
+    const stream = createSSEStream({ mode: "passthrough", sourceFormat: FORMATS.OPENAI, targetFormat: FORMATS.OPENAI, onTerminal });
+    const frames = ["event: " + event + "\n", 'data: {"message":"status"}\n\ndata: [DONE]\n\n'];
+    const body = new ReadableStream({
+      start(controller) {
+        for (const frame of frames) controller.enqueue(new TextEncoder().encode(frame));
+        controller.close();
+      },
+    });
+    const text = await new Response(body.pipeThrough(stream)).text();
+    expect(text).toContain(frames.join(""));
+    expect(onTerminal).toHaveBeenCalledExactlyOnceWith(failed);
+  });
+
   it("reports success only once for a completed response followed by [DONE] and EOF", async () => {
     const onTerminal = vi.fn();
     const format = FORMATS.OPENAI_RESPONSES;

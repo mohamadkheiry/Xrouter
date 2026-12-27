@@ -95,6 +95,7 @@ export function createSSEStream(options = {}) {
 
   // Track Responses API event framing for same-format passthrough (codex)
   let currentOpenAIResponsesEvent = null;
+  let passthroughErrorEvent = false;
   let openAIResponsesTerminalSeen = false;
   let openAIResponsesDoneSent = false;
   let streamDoneSent = false;  // track duplicate [DONE] across transform + flush
@@ -189,6 +190,12 @@ export function createSSEStream(options = {}) {
           let output;
           let injectedUsage = false;
           let responsesTerminal = false;
+
+          // An SSE event name can arrive before its data in a separate chunk.
+          // Ignore empty events and keep the forwarded payload unchanged.
+          if (!trimmed) passthroughErrorEvent = false;
+          else if (trimmed.startsWith("event:")) passthroughErrorEvent = isStreamFailure(trimmed.slice(6).trim());
+          else if (passthroughErrorEvent && trimmed.startsWith("data:")) reportTerminal(true);
 
           // Upstream already sent the sentinel; flush() must not append a second one.
           if (trimmed.startsWith("data:") && trimmed.slice(5).trim() === "[DONE]") {
