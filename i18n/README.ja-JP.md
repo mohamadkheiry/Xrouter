@@ -1,3 +1,5 @@
+> [**Xrouter の日本語ガイド**](../docs/readme/ja.md) · 以下は 9Router の元のドキュメントです。
+
 <div align="center">
   <img src="../images/9router.png?1" alt="9Router Dashboard" width="800"/>
 

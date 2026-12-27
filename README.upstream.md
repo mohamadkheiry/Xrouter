@@ -1,3 +1,5 @@
+> [**Read the Xrouter guide**](README.md) · The original 9Router documentation follows.
+
 <div align="center">
   <img src="./images/9router.png?1" alt="9Router Dashboard" width="800"/>
 

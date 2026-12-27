@@ -1,3 +1,9 @@
+<div dir="rtl">
+
+> [**راهنمای فارسی Xrouter**](../docs/readme/fa.md) · متن زیر راهنمای اصلی 9Router است.
+
+</div>
+
 <div align="center">
   <img src="./images/9router.png?1" alt="داشبورد 9Router" width="800"/>
   

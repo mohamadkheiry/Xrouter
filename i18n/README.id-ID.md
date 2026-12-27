@@ -1,3 +1,5 @@
+> [**Panduan Xrouter dalam bahasa Indonesia**](../docs/readme/id.md) · Berikut dokumentasi asli 9Router.
+
 <div align="center">
   <img src="../images/9router.png?1" alt="9Router Dashboard" width="800"/>
 

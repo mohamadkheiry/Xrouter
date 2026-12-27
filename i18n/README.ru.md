@@ -1,3 +1,5 @@
+> [**Руководство по Xrouter на русском языке**](../docs/readme/ru.md) · Ниже приведена исходная документация 9Router.
+
 <div align="center">
   <img src="../images/9router.png?1" alt="Панель управления 9Router" width="800"/>
   

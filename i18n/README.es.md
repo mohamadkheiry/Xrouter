@@ -1,3 +1,5 @@
+> [**Guía de Xrouter en español**](../docs/readme/es.md) · A continuación se muestra la documentación original de 9Router.
+
 <div align="center">
   <img src="../images/9router.png?1" alt="Panel de control de 9Router" width="800"/>
   
