@@ -741,12 +741,12 @@ export async function getChartData(period = "7d") {
   const now = Date.now();
 
   if (period === "today") {
-    const bucketCount = 24;
     const bucketMs = 3600000;
-    const startOfDay = new Date();
+    const startOfDay = new Date(now);
     startOfDay.setHours(0, 0, 0, 0);
     const startTime = startOfDay.getTime();
-    const endTime = startTime + bucketCount * bucketMs;
+    // Include the hour in progress, without inventing zero totals for future hours.
+    const bucketCount = Math.floor((now - startTime) / bucketMs) + 1;
     const labelFn = (ts) => new Date(ts).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: false });
     const buckets = Array.from({ length: bucketCount }, (_, i) => ({ label: labelFn(startTime + i * bucketMs), tokens: 0, cost: 0, requests: 0 }));
 
@@ -756,7 +756,7 @@ export async function getChartData(period = "7d") {
     );
     for (const r of rows) {
       const t = new Date(r.timestamp).getTime();
-      if (t < startTime || t >= endTime) continue;
+      if (t < startTime || t > now) continue;
       const idx = Math.floor((t - startTime) / bucketMs);
       if (idx >= 0 && idx < bucketCount) {
         buckets[idx].tokens += (r.promptTokens || 0) + (r.completionTokens || 0);
