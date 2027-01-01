@@ -4,6 +4,7 @@ import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy";
 import { testProxyUrl } from "@/lib/network/proxyTest";
 import { isOpenAICompatibleProvider, isAnthropicCompatibleProvider, AI_PROVIDERS } from "@/shared/constants/providers";
 import { getDefaultModel } from "open-sse/config/providerModels.js";
+import { probeAssemblyAIKey } from "open-sse/services/assemblyai.js";
 import { probeDesearchApiKey } from "open-sse/services/desearch.js";
 import { ANTIGRAVITY_IDE_USER_AGENT } from "open-sse/providers/shared.js";
 import { GOOGLE_AI_PLAN_USER_AGENT } from "open-sse/providers/registry/google-ai-plan.js";
@@ -585,6 +586,12 @@ async function fetchWithConnectionProxy(url, options = {}, effectiveProxy = null
 }
 
 async function testApiKeyConnection(connection, effectiveProxy = null) {
+  if (connection.provider === "assemblyai") {
+    return probeAssemblyAIKey(connection.apiKey, (url, options) =>
+      fetchWithConnectionProxy(url, options, effectiveProxy)
+    );
+  }
+
   if (connection.provider === "desearch") {
     return probeDesearchApiKey(connection.apiKey, (url, options) =>
       fetchWithConnectionProxy(url, options, effectiveProxy)
@@ -892,10 +899,6 @@ async function testApiKeyConnection(connection, effectiveProxy = null) {
       }
       case "deepgram": {
         const res = await fetchWithConnectionProxy("https://api.deepgram.com/v1/projects", { headers: { Authorization: `Token ${connection.apiKey}` } }, effectiveProxy);
-        return { valid: res.ok, error: res.ok ? null : "Invalid API key" };
-      }
-      case "assemblyai": {
-        const res = await fetchWithConnectionProxy("https://api.assemblyai.com/v1/account", { headers: { Authorization: `Bearer ${connection.apiKey}` } }, effectiveProxy);
         return { valid: res.ok, error: res.ok ? null : "Invalid API key" };
       }
       case "nanobanana": {

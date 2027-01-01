@@ -25,6 +25,7 @@ const FormData = FormDataImpl;
 function buildAuthHeaders(cfg, token) {
   if (!token) return {};
   switch (cfg.authHeader) {
+    case "authorization": return { Authorization: token };
     case "bearer":     return { "Authorization": `Bearer ${token}` };
     case "token":      return { "Authorization": `Token ${token}` };
     case "x-api-key":  return { "x-api-key": token };
@@ -163,6 +164,8 @@ async function transcribeAssemblyAI(cfg, file, model, token) {
   while (Date.now() - start < 120_000) {
     await new Promise((r) => setTimeout(r, 2000));
     const poll = await fetch(`${cfg.baseUrl}/${id}`, { headers: auth });
+    // Repeating the same rejected credentials cannot complete the job.
+    if (poll.status === 401 || poll.status === 403) return upstreamError(poll);
     if (!poll.ok) continue;
     const r = await poll.json();
     if (r.status === "completed") return jsonResponse({ text: r.text || "" });
