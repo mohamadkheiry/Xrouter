@@ -9,6 +9,7 @@ import { openaiToCommandCodeRequest } from "open-sse/translator/request/openai-t
 import { buildCommandCodeHeaders } from "open-sse/shared/commandCodeHeaders.js";
 import { resolveQoderCredentials, resolveQoderModels } from "open-sse/services/qoderModels.js";
 import { probeBedrockCredentials } from "open-sse/executors/bedrock.js";
+import { probeAssemblyAIKey } from "open-sse/services/assemblyai.js";
 import { probeDesearchApiKey } from "open-sse/services/desearch.js";
 import {
   createNousApiKeyProbe,
@@ -255,6 +256,10 @@ export async function POST(request) {
         return NextResponse.json(await probeBedrockCredentials({ apiKey, providerSpecificData }, fetch));
       }
 
+      if (provider === "assemblyai") {
+        return NextResponse.json(await probeAssemblyAIKey(apiKey));
+      }
+
       if (provider === "desearch") {
         return NextResponse.json(await probeDesearchApiKey(apiKey));
       }
@@ -428,7 +433,6 @@ export async function POST(request) {
         case "hyperbolic":
         case "ollama":
         case "ollama-local":
-        case "assemblyai":
         case "nanobanana":
         case "chutes":
         case "runcrate":
