@@ -2,12 +2,13 @@
 import createOpenAIEmbeddingAdapter from "./openai.js";
 import gemini from "./gemini.js";
 import github from "./github.js";
+import voyage from "./voyage.js";
 import openaiCompatNode from "./openaiCompatNode.js";
 import selfhostedEmbedding from "./selfhostedEmbedding.js";
 import ollamaLocal from "./ollamaLocal.js";
 
 const OPENAI_COMPAT_PROVIDERS = [
-  "openai", "openrouter", "mistral", "voyage-ai", "fireworks",
+  "openai", "openrouter", "mistral", "fireworks",
   "together", "nebius", "nvidia", "jina-ai",
   "vercel-ai-gateway",
 ];
@@ -17,6 +18,7 @@ const ADAPTERS = {
   gemini,
   google_ai_studio: gemini,
   github,
+  "voyage-ai": voyage,
   // Self-hosted reads creds.providerSpecificData.baseUrl (one provider, many
   // servers) — but via its OWN adapter, not openaiCompatNode: that one falls back
   // to api.openai.com when no baseUrl is set, which under a provider called
